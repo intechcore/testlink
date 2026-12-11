@@ -15,6 +15,10 @@ All notable changes to this image are recorded here. The format is loosely based
 - `X-Forwarded-*` headers count only from `TESTLINK_TRUSTED_PROXIES`, by default loopback only.
 - Behind a TLS proxy the session cookie is `Secure`.
 - Integration tests with MariaDB, OpenLDAP over LDAPS and Mailpit.
+- Line coverage of the PHP code of the image, analyzed by SonarCloud in CI.
+
+### Changed
+- `testlink-db` lives in `/usr/local/lib/testlink/testlink-db.php`. `/usr/local/bin/testlink-db` links to it.
 
 ### Removed
 - The REST API v1 and v2: upstream 1.9.20 removed the library they need. The REST API v3 stays.

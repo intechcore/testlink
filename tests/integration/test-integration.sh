@@ -24,8 +24,13 @@ TL1919_SQL_URL="https://raw.githubusercontent.com/TestLinkOpenSourceTRMS/testlin
 PASS=0
 FAIL=0
 
+COMPOSE_FILES=(-f "$SCRIPT_DIR/docker-compose.yml")
+# tests/coverage.sh sets TESTLINK_COVERAGE_DIR: the containers write coverage there.
+if [[ -n "${TESTLINK_COVERAGE_DIR:-}" ]]; then
+    COMPOSE_FILES+=(-f "$SCRIPT_DIR/../coverage/docker-compose.yml")
+fi
 compose() {
-    docker compose -f "$SCRIPT_DIR/docker-compose.yml" -p testlink-it "$@"
+    docker compose "${COMPOSE_FILES[@]}" -p testlink-it "$@"
 }
 
 cleanup() {
@@ -65,6 +70,11 @@ random_token() {
 }
 
 # HTTP status of a path, without following redirects.
+# php -r runs without auto_prepend_file. In the coverage image the checks load
+# its collector themselves, so their lines count too.
+# shellcheck disable=SC2016  # PHP code, expanded by PHP
+COVERAGE_PREPEND='$p = "/usr/local/lib/testlink-coverage/prepend.php"; if (is_file($p)) { require $p; }'
+
 status_of() {
     curl -s --max-time 30 -o /dev/null -w '%{http_code}' "$@"
 }
@@ -205,6 +215,12 @@ for case in "TESTLINK_ADMIN_PASSWORD=short|at least 12" "TESTLINK_ADMIN_PASSWORD
     check "install refuses $setting" bash -c '[[ $1 -eq 1 ]] && grep -q "$2" <<< "$3"' _ "$rc" "${case#*|}" "$out"
     check "the database stays empty after $setting" test "$(scratch "$APP" testlink-db status)" = "empty"
 done
+check "upgrade refuses an empty database" bash -c \
+    "out=\$(docker exec -e TESTLINK_DB_NAME=tlscratch '$APP' testlink-db upgrade 2>&1); [[ \$? -eq 1 ]] && grep -q 'is empty, use install' <<< \"\$out\""
+check "a bad table prefix is refused" bash -c \
+    "docker exec -e TESTLINK_DB_TABLE_PREFIX='x;drop' '$APP' testlink-db status 2>&1 | grep -q 'letters, digits and _ only'"
+check "an unknown command prints the usage" bash -c \
+    "out=\$(docker exec '$APP' testlink-db bogus 2>&1); [[ \$? -eq 2 ]] && grep -q 'usage: testlink-db' <<< \"\$out\""
 # The default data fails after the tables exist: install must leave no table behind.
 docker exec "$APP" sh -c 'mkdir -p /tmp/sql/mysql && cp /usr/share/testlink/sql/mysql/testlink_create_tables.sql /tmp/sql/mysql/ &&
     echo "INSERT INTO no_such_table VALUES (1);" > /tmp/sql/mysql/testlink_create_default_data.sql'
@@ -263,7 +279,7 @@ check "the session cookie is Secure behind a TLS proxy" bash -c '[[ -n $1 ]] && 
 PLAIN_COOKIE="$(grep -i '^Set-Cookie: PHPSESSID' <<< "$HEADERS" || true)"
 check "the session cookie is not Secure over plain HTTP" bash -c '[[ -n $1 ]] && ! grep -qi "; secure" <<< "$1"' _ "$PLAIN_COOKIE"
 check "an empty TESTLINK_DB_PORT means the default port" test \
-    "$(docker exec -e TESTLINK_DB_PORT= "$APP" php -r 'require "/var/www/html/config_db.inc.php"; echo DB_HOST;')" = "mariadb"
+    "$(docker exec -e TESTLINK_DB_PORT= "$APP" php -r "$COVERAGE_PREPEND"'require "/var/www/html/config_db.inc.php"; echo DB_HOST;')" = "mariadb"
 check "no X-Powered-By header" bash -c '! grep -qi "^X-Powered-By" <<< "$1"' _ "$HEADERS"
 check "Server header without version" grep -qx $'Server: Apache\r' <<< "$HEADERS"
 check "session cookie is HttpOnly and SameSite" bash -c \
@@ -273,7 +289,7 @@ check "no PHP error text in the login page" bash -c "body=\$(curl -sf '$BASE_URL
 # Contract: `X-Forwarded-*` headers count only from trusted proxies
 proxy() {
     # shellcheck disable=SC2016  # PHP code, expanded by PHP
-    docker exec "$APP" php -d auto_prepend_file= -r '
+    docker exec "$APP" php -r "$COVERAGE_PREPEND"'
         parse_str($argv[1], $_SERVER);
         if (isset($argv[2])) { putenv("TESTLINK_TRUSTED_PROXIES=" . $argv[2]); }
         require "/usr/local/lib/testlink/proxy.php";
@@ -304,6 +320,12 @@ check "by default loopback is trusted" test \
 check "a malformed CIDR trusts nobody" test \
     "$(proxy 'REMOTE_ADDR=203.0.113.9&HTTP_X_FORWARDED_HOST=evil.example&SERVER_PORT=8080' '10.0.0.0/,10.0.0.0/x,10.0.0.0/33' 2>/dev/null)" \
     = "-|-|-|203.0.113.9|8080"
+check "a CIDR prefix inside a byte matches" test \
+    "$(proxy 'REMOTE_ADDR=172.20.0.1&HTTP_X_FORWARDED_HOST=tl.example.org&SERVER_PORT=8080' '172.16.0.0/12')" \
+    = "tl.example.org|-|-|172.20.0.1|8080"
+check "an address just outside the CIDR is not trusted" test \
+    "$(proxy 'REMOTE_ADDR=172.32.0.1&HTTP_X_FORWARDED_HOST=tl.example.org&SERVER_PORT=8080' '172.16.0.0/12')" \
+    = "-|-|-|172.32.0.1|8080"
 check "a bracketed IPv6 forwarded host applies" test \
     "$(proxy 'REMOTE_ADDR=10.0.0.5&HTTP_X_FORWARDED_HOST=[2001:db8::10]:8443&SERVER_PORT=8080' '10.0.0.0/8')" \
     = "[2001:db8::10]:8443|-|-|10.0.0.5|8080"

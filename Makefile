@@ -1,4 +1,4 @@
-.PHONY: build test lint scan clean
+.PHONY: build test coverage lint scan clean
 
 IMAGE_NAME ?= testlink
 IMAGE_TAG  ?= dev
@@ -15,8 +15,12 @@ build:
 test: build
 	./tests/integration/test-integration.sh $(IMAGE_NAME):$(IMAGE_TAG)
 
+coverage: build
+	./tests/coverage.sh $(IMAGE_NAME):$(IMAGE_TAG) build
+
 lint:
 	shellcheck tests/*.sh tests/integration/*.sh .github/scripts/*.sh
+	docker run --rm -i $(HADOLINT_IMAGE) < tests/coverage/Dockerfile
 	./tests/contract.sh
 	docker run --rm -i $(HADOLINT_IMAGE) < Dockerfile
 
