@@ -46,6 +46,16 @@
         "https://github.com/TestLinkOpenSourceTRMS/testlink-code"
       ],
       "automerge": false
+    },
+    {
+      "description": "TestLink code is written against the current major of each composer package. A new major needs a change in TestLink, never an update by itself: Renovate keeps the major and brings minor and patch updates only.",
+      "matchManagers": [
+        "composer"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
     }
   ],
   "lockFileMaintenance": {
