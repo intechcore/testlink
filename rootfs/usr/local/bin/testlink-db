@@ -37,7 +37,9 @@ function fail(string $message): never
 function connect(): mysqli
 {
     mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-    [$host, $port] = array_pad(explode(':', DB_HOST, 2), 2, '3306');
+    // Host and port from the environment: DB_HOST joins them, which breaks IPv6.
+    $host = trim(tl_image_env('TESTLINK_DB_HOST', 'mariadb'), '[]');
+    $port = tl_image_env('TESTLINK_DB_PORT', '3306');
     $wait = (int) (getenv('TESTLINK_DB_WAIT') ?: '60');
     for ($i = 0;; $i++) {
         try {
@@ -120,7 +122,17 @@ switch ($argv[1] ?? '') {
         if (strlen($secret) < 12) {
             fail('set TESTLINK_ADMIN_PASSWORD, at least 12 characters');
         }
+        // Hash first: an invalid password must fail before any table exists.
+        try {
+            $hash = password_hash($secret, PASSWORD_DEFAULT);
+        } catch (\ValueError $e) {
+            fail('TESTLINK_ADMIN_PASSWORD is not usable: ' . $e->getMessage());
+        }
         $db = connect();
+        // One install at a time: a second run must not drop the tables of the first.
+        if (scalar($db, "SELECT GET_LOCK(CONCAT('testlink-db:', DATABASE()), 600)") !== '1') {
+            fail('another install holds the lock of database ' . DB_NAME);
+        }
         if (currentVersion($db) !== 'empty') {
             fail('database ' . DB_NAME . ' is not empty, use upgrade');
         }
@@ -131,13 +143,12 @@ switch ($argv[1] ?? '') {
             runSql($db, "{$sqlDir}/mysql/testlink_create_default_data.sql");
             // The default data sets the password "admin". Replace it with a bcrypt hash.
             $stmt = $db->prepare('UPDATE ' . DB_TABLE_PREFIX . "users SET password = ? WHERE login = 'admin'");
-            $hash = password_hash($secret, PASSWORD_DEFAULT);
             $stmt->bind_param('s', $hash);
             $stmt->execute();
             if ($stmt->affected_rows !== 1) {
                 throw new RuntimeException('the default data holds no user admin');
             }
-        } catch (RuntimeException | mysqli_sql_exception $e) {
+        } catch (\Throwable $e) {
             dropAllTables($db);
             fail('install failed, the database is empty again: ' . $e->getMessage());
         }

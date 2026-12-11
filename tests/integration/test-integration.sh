@@ -187,6 +187,9 @@ check "install refuses a short admin password" bash -c \
     "docker exec -e TESTLINK_ADMIN_PASSWORD_FILE= -e TESTLINK_ADMIN_PASSWORD=short '$APP' testlink-db install 2>&1 | grep -q 'at least 12'"
 check "a wrong database password fails clearly" bash -c \
     "docker exec -e TESTLINK_DB_PASSWORD_FILE= -e TESTLINK_DB_PASSWORD=wrong -e TESTLINK_DB_WAIT=1 '$APP' testlink-db status 2>&1 | grep -q 'not reachable'"
+check "an admin password with a NUL byte fails before any table" bash -c \
+    "docker exec -u 0 '$APP' sh -c 'printf \"0123456789abcd\\000x\" > /tmp/nul-secret' &&
+     docker exec -e TESTLINK_ADMIN_PASSWORD_FILE=/tmp/nul-secret '$APP' testlink-db install 2>&1 | grep -q 'not usable'"
 check "an unreadable secret file fails clearly" bash -c \
     "docker exec -e TESTLINK_DB_PASSWORD_FILE=/run/secrets/missing '$APP' testlink-db status 2>&1 | grep -q 'cannot read /run/secrets/missing'"
 
@@ -259,6 +262,12 @@ check "the client is the last untrusted address" test \
 check "TESTLINK_TRUSTED_PROXIES replaces the default" test \
     "$(proxy 'REMOTE_ADDR=10.0.0.5&HTTP_X_FORWARDED_PROTO=https&SERVER_PORT=8080' '192.0.2.0/24')" \
     = "-|-|-|10.0.0.5|8080"
+check "a malformed CIDR trusts nobody" test \
+    "$(proxy 'REMOTE_ADDR=203.0.113.9&HTTP_X_FORWARDED_HOST=evil.example&SERVER_PORT=8080' '10.0.0.0/,10.0.0.0/x,10.0.0.0/33' 2>/dev/null)" \
+    = "-|-|-|203.0.113.9|8080"
+check "a bracketed IPv6 forwarded host applies" test \
+    "$(proxy 'REMOTE_ADDR=10.0.0.5&HTTP_X_FORWARDED_HOST=[2001:db8::10]:8443&SERVER_PORT=8080')" \
+    = "[2001:db8::10]:8443|-|-|10.0.0.5|8080"
 
 # ------------------------------------------------------------------
 echo ""

@@ -29,7 +29,13 @@ function inCidr(string $ip, string $cidr): bool
     if ($net === false || $addr === false || strlen($net) !== strlen($addr)) {
         return false;
     }
-    $bits = isset($parts[1]) ? (int) $parts[1] : strlen($net) * 8;
+    $width = strlen($net) * 8;
+    // A malformed prefix such as "10.0.0.0/" must never widen to /0.
+    if (isset($parts[1]) && (preg_match('/^\d{1,3}$/', $parts[1]) !== 1 || (int) $parts[1] > $width)) {
+        error_log("TESTLINK_TRUSTED_PROXIES: ignored malformed entry {$cidr}");
+        return false;
+    }
+    $bits = isset($parts[1]) ? (int) $parts[1] : $width;
     $bytes = intdiv($bits, 8);
     if (strncmp($net, $addr, $bytes) !== 0) {
         return false;
@@ -81,7 +87,7 @@ function apply(): void
     }
 
     $host = trim(explode(',', $_SERVER['HTTP_X_FORWARDED_HOST'] ?? '')[0]);
-    if (preg_match('/^[A-Za-z0-9.-]+(:\d{1,5})?$/', $host) === 1) {
+    if (preg_match('/^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:\d{1,5})?$/', $host) === 1) {
         $_SERVER['HTTP_X_FORWARDED_HOST'] = $host;
     } else {
         unset($_SERVER['HTTP_X_FORWARDED_HOST']);
