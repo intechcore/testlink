@@ -11,8 +11,10 @@ import http.cookiejar
 import json
 import os
 import re
+import socket
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xmlrpc.client
@@ -40,6 +42,10 @@ def report(name, ok, detail=""):
         print(f"  FAIL: {name}{': ' + detail if detail else ''}")
 
 
+# The XML-RPC client has no timeout of its own: a hung request must not hang CI.
+socket.setdefaulttimeout(60)
+
+
 class Browser:
     """A cookie-keeping client for the TestLink web pages."""
 
@@ -49,14 +55,20 @@ class Browser:
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
         )
 
+    def _open(self, path, data=None):
+        # An HTTP error is an answer too: return it, so each check reports it.
+        try:
+            with self.opener.open(self.base + path, data=data, timeout=60) as resp:
+                return resp.status, resp.headers, resp.read()
+        except urllib.error.HTTPError as err:
+            return err.code, err.headers, err.read()
+
     def get(self, path):
-        with self.opener.open(self.base + path, timeout=60) as resp:
-            return resp.status, resp.headers, resp.read()
+        return self._open(path)
 
     def post(self, path, fields):
-        data = urllib.parse.urlencode(fields).encode()
-        with self.opener.open(self.base + path, data=data, timeout=60) as resp:
-            return resp.status, resp.read().decode("utf-8", "replace")
+        status, _, body = self._open(path, urllib.parse.urlencode(fields).encode())
+        return status, body.decode("utf-8", "replace")
 
     def csrf(self, path):
         page = self.get(path)[2].decode("utf-8", "replace")

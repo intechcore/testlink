@@ -11,8 +11,12 @@ function tl_image_env(string $name, string $default = ''): string
 {
     $file = getenv($name . '_FILE');
     if ($file !== false && $file !== '') {
-        $value = @file_get_contents($file);
-        return $value === false ? $default : rtrim($value, "\r\n");
+        $value = is_readable($file) ? file_get_contents($file) : false;
+        if ($value === false) {
+            // A secret that silently falls back to the default hides the cause.
+            throw new RuntimeException("{$name}_FILE: cannot read {$file}");
+        }
+        return rtrim($value, "\r\n");
     }
     $value = getenv($name);
     return $value === false ? $default : $value;

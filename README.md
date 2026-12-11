@@ -126,12 +126,18 @@ TestLink 1.9.20 accepts only the file types of `$tlCfg->attachments->allowed_fil
 `$tlCfg->attachments->allowed_filenames_regexp`, by default 1 to 20 letters, digits, `_` and `-`.
 Older versions had no such check. Widen both in `conf.d` if your users attach other files.
 
+### APIs
+
+The XML-RPC API is at `/lib/api/xmlrpc/v1/xmlrpc.php`, the REST API at `/lib/api/rest/v3/`, both
+with the API key of a user. Upstream 1.9.20 removed the library of the REST API v1 and v2, so the
+image does not serve them.
+
 ## Upgrade from TestLink 1.9.19
 
 1. Back up the database and the upload folder of the old installation.
 2. Dump the old database and import it into the new MariaDB.
 3. Copy the old `upload_area` into the volume, to `/var/testlink/upload_area`.
-4. Run `docker compose run --rm testlink testlink-db upgrade`.
+4. Run `docker compose run --rm testlink testlink-db upgrade`. On an error, restore the backup.
 5. Start the service. Old MD5 passwords keep working.
 
 `testlink-db upgrade` applies the upgrade SQL of upstream, `DB 1.9.19` to `DB 1.9.20`. A second run

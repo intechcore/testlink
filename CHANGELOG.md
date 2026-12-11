@@ -14,3 +14,6 @@ All notable changes to this image are recorded here. The format is loosely based
 - Settings from `/etc/testlink/conf.d/*.php`, database access from `TESTLINK_DB_*`.
 - `X-Forwarded-*` headers count only from `TESTLINK_TRUSTED_PROXIES`.
 - Integration tests with MariaDB, OpenLDAP over LDAPS and Mailpit.
+
+### Removed
+- The REST API v1 and v2: upstream 1.9.20 removed the library they need. The REST API v3 stays.

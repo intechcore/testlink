@@ -187,6 +187,23 @@ check "install refuses a short admin password" bash -c \
     "docker exec -e TESTLINK_ADMIN_PASSWORD_FILE= -e TESTLINK_ADMIN_PASSWORD=short '$APP' testlink-db install 2>&1 | grep -q 'at least 12'"
 check "a wrong database password fails clearly" bash -c \
     "docker exec -e TESTLINK_DB_PASSWORD_FILE= -e TESTLINK_DB_PASSWORD=wrong -e TESTLINK_DB_WAIT=1 '$APP' testlink-db status 2>&1 | grep -q 'not reachable'"
+check "an unreadable secret file fails clearly" bash -c \
+    "docker exec -e TESTLINK_DB_PASSWORD_FILE=/run/secrets/missing '$APP' testlink-db status 2>&1 | grep -q 'cannot read /run/secrets/missing'"
+
+# A scratch database for the failure cases of install and status.
+db_root -e "CREATE DATABASE tlscratch; GRANT ALL ON tlscratch.* TO 'testlink'@'%';"
+scratch() { docker exec -e TESTLINK_DB_NAME=tlscratch "$@"; }
+# The default data fails after the tables exist: install must leave no table behind.
+docker exec "$APP" sh -c 'mkdir -p /tmp/sql/mysql && cp /usr/share/testlink/sql/mysql/testlink_create_tables.sql /tmp/sql/mysql/ &&
+    echo "INSERT INTO no_such_table VALUES (1);" > /tmp/sql/mysql/testlink_create_default_data.sql'
+SCRATCH_INSTALL="$(scratch -e TESTLINK_SQL_DIR=/tmp/sql "$APP" testlink-db install 2>&1 || true)"
+check "a failed install reports it" grep -q "install failed, the database is empty again" <<< "$SCRATCH_INSTALL"
+check "a failed install leaves an empty database" test "$(scratch "$APP" testlink-db status)" = "empty"
+check "install works after a failed install" bash -c "docker exec -e TESTLINK_DB_NAME=tlscratch '$APP' testlink-db install | grep -q 'installed DB 1.9.20'"
+db_root -e "DROP DATABASE tlscratch; CREATE DATABASE tlscratch; CREATE TABLE tlscratch.other (id INT);"
+check "a database of another application reports unknown" test "$(scratch "$APP" testlink-db status)" = "unknown"
+check "upgrade refuses a database of another application" bash -c \
+    "docker exec -e TESTLINK_DB_NAME=tlscratch '$APP' testlink-db upgrade 2>&1 | grep -q 'cannot upgrade from unknown'"
 
 # ------------------------------------------------------------------
 echo ""
@@ -198,6 +215,10 @@ for path in /install/ /docs/ /vendor/autoload.php /config_db.inc.php /custom_con
     /.htaccess /cfg/.htaccess /third_party/ckeditor/samples/ /lib/api/xmlrpc/v1/sample_clients/; do
     code="$(status_of "$BASE_URL$path")"
     if [[ "$code" == "403" || "$code" == "404" ]]; then pass "$path is not served ($code)"; else fail "$path is served ($code)"; fi
+done
+check "REST API v3 answers through the rewrite" bash -c "curl -s '$BASE_URL/lib/api/rest/v3/whoAmI' | grep -q 'missing authentication key'"
+for version in v1 v2; do
+    check "REST API $version is not served" test "$(status_of "$BASE_URL/lib/api/rest/$version/whoAmI")" = "403"
 done
 check "CKEditor config stays reachable" test "$(status_of "$BASE_URL/cfg/tl_ckeditor_config.js")" = "200"
 check "no directory listing" bash -c "! curl -s '$BASE_URL/gui/themes/' | grep -qi 'Index of'"
@@ -259,6 +280,10 @@ check "attachments land in /var/testlink/upload_area" bash -c \
     "docker exec '$APP' find /var/testlink/upload_area -type f | grep -q ."
 check "no uploaded file in the web root" bash -c \
     "! docker exec '$APP' find /var/www/html ! -user root | grep -q ."
+
+# The project of the functional tests, through the REST API v3.
+check "REST API v3 lists projects with a key" bash -c "curl -s -H 'Apikey: $TL_DEVKEY' '$BASE_URL/lib/api/rest/v3/testprojects' | grep -q '\"notes\":\"integration test\"'"
+check "REST API v3 refuses a wrong key" bash -c "curl -s -H 'Apikey: wrong' '$BASE_URL/lib/api/rest/v3/testprojects' | grep -q 'Authentication Error'"
 
 echo ""
 echo "=== Results: $PASS passed, $FAIL failed ==="

@@ -21,12 +21,17 @@ mapfile -t libraries < <(for binary in "${binaries[@]}"; do ldd "$binary"; done 
 
 # dpkg knows a file by the path it installed. Since the merged /usr, a library
 # found under /lib may be known under /usr/lib only, so ask for both.
+# Files built into the image, such as mod_php and the PHP extensions in
+# /usr/local, belong to no package. They count through the libraries they link.
 owner() {
-    dpkg -S "$1" 2> /dev/null || dpkg -S "$(readlink -f "$1")"
+    dpkg -S "$1" 2> /dev/null || dpkg -S "$(readlink -f "$1")" 2> /dev/null || {
+        echo "Not from a package, skipped: $1" >&2
+        return 0
+    }
 }
 packages=$(for file in /usr/sbin/apache2ctl "${binaries[@]}" "${libraries[@]}"; do
     owner "$file"
-done | cut -d: -f1 | sort -u)
+done | grep -v "^diversion by " | cut -d: -f1 | sort -u)
 echo "Packages of the running server: $(echo "$packages" | paste -sd' ' -)" >&2
 
 # A failed download must fail the check, not look like "no updates".

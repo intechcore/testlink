@@ -13,7 +13,12 @@
 
 declare(strict_types=1);
 
-require '/var/www/html/config_db.inc.php';
+try {
+    require '/var/www/html/config_db.inc.php';
+} catch (RuntimeException $e) {
+    fwrite(STDERR, 'testlink-db: ' . $e->getMessage() . "\n");
+    exit(1);
+}
 
 const LATEST = 'DB 1.9.20';
 // Upgrade steps in order: the version a step starts from, and its directory.
@@ -60,15 +65,32 @@ function currentVersion(mysqli $db): string
     if ($tables === '0') {
         return 'empty';
     }
-    $version = scalar($db, 'SELECT version FROM ' . DB_TABLE_PREFIX . 'db_version ORDER BY upgrade_ts DESC, version DESC LIMIT 1');
+    try {
+        $version = scalar($db, 'SELECT version FROM ' . DB_TABLE_PREFIX . 'db_version ORDER BY upgrade_ts DESC, version DESC LIMIT 1');
+    } catch (mysqli_sql_exception $e) {
+        // Tables, but no TestLink schema: another application, or a broken install.
+        return 'unknown';
+    }
     return $version ?? 'unknown';
+}
+
+/** Drops every table and view of the database: undoes a partial install. */
+function dropAllTables(mysqli $db): void
+{
+    $db->query('SET FOREIGN_KEY_CHECKS = 0');
+    $tables = $db->query('SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = DATABASE()');
+    foreach ($tables->fetch_all() as [$table, $type]) {
+        $kind = $type === 'VIEW' ? 'VIEW' : 'TABLE';
+        $db->query("DROP {$kind} IF EXISTS `" . str_replace('`', '``', $table) . '`');
+    }
+    $db->query('SET FOREIGN_KEY_CHECKS = 1');
 }
 
 /** Runs an upstream SQL file, with the table prefix filled in. */
 function runSql(mysqli $db, string $file): void
 {
     if (!is_readable($file)) {
-        fail("missing SQL file {$file}");
+        throw new RuntimeException("missing SQL file {$file}");
     }
     $sql = str_replace('/*prefix*/', DB_TABLE_PREFIX, file_get_contents($file));
     try {
@@ -80,7 +102,7 @@ function runSql(mysqli $db, string $file): void
             }
         } while ($db->more_results() && $db->next_result());
     } catch (mysqli_sql_exception $e) {
-        fail(basename($file) . ': ' . $e->getMessage());
+        throw new RuntimeException(basename($file) . ': ' . $e->getMessage(), 0, $e);
     }
 }
 
@@ -102,13 +124,23 @@ switch ($argv[1] ?? '') {
         if (currentVersion($db) !== 'empty') {
             fail('database ' . DB_NAME . ' is not empty, use upgrade');
         }
-        runSql($db, "{$sqlDir}/mysql/testlink_create_tables.sql");
-        runSql($db, "{$sqlDir}/mysql/testlink_create_default_data.sql");
-        // The default data sets the password "admin". Replace it with a bcrypt hash.
-        $stmt = $db->prepare('UPDATE ' . DB_TABLE_PREFIX . "users SET password = ? WHERE login = 'admin'");
-        $hash = password_hash($secret, PASSWORD_DEFAULT);
-        $stmt->bind_param('s', $hash);
-        $stmt->execute();
+        // MySQL cannot roll back DDL. On any error drop what the run created,
+        // so no admin with the default password stays and a retry works.
+        try {
+            runSql($db, "{$sqlDir}/mysql/testlink_create_tables.sql");
+            runSql($db, "{$sqlDir}/mysql/testlink_create_default_data.sql");
+            // The default data sets the password "admin". Replace it with a bcrypt hash.
+            $stmt = $db->prepare('UPDATE ' . DB_TABLE_PREFIX . "users SET password = ? WHERE login = 'admin'");
+            $hash = password_hash($secret, PASSWORD_DEFAULT);
+            $stmt->bind_param('s', $hash);
+            $stmt->execute();
+            if ($stmt->affected_rows !== 1) {
+                throw new RuntimeException('the default data holds no user admin');
+            }
+        } catch (RuntimeException | mysqli_sql_exception $e) {
+            dropAllTables($db);
+            fail('install failed, the database is empty again: ' . $e->getMessage());
+        }
         echo 'testlink-db: installed ', currentVersion($db), "\n";
         break;
 
@@ -122,8 +154,12 @@ switch ($argv[1] ?? '') {
         foreach (UPGRADES as $from => $dir) {
             if ($version === $from) {
                 echo "testlink-db: upgrading from {$version}\n";
-                runSql($db, "{$sqlDir}/{$dir}/step1/db_schema_update.sql");
-                runSql($db, "{$sqlDir}/{$dir}/stepZ/z_final_step.sql");
+                try {
+                    runSql($db, "{$sqlDir}/{$dir}/step1/db_schema_update.sql");
+                    runSql($db, "{$sqlDir}/{$dir}/stepZ/z_final_step.sql");
+                } catch (RuntimeException $e) {
+                    fail('upgrade failed, restore the backup: ' . $e->getMessage());
+                }
                 $version = currentVersion($db);
                 $applied = true;
             }

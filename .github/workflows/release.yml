@@ -33,6 +33,8 @@ env:
 jobs:
   # Resolves the base image once, so both architectures record the same digest.
   prepare:
+    # A dispatch from another branch must never move latest.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -57,6 +59,10 @@ jobs:
           # keeps name and tag.
           base=$(awk '$1 == "FROM" { base = $2 } END { print base }' Dockerfile)
           digest=$(docker buildx imagetools inspect "$base" --format '{{json .Manifest}}' | jq -r .digest)
+          if [ -z "$digest" ] || [ "$digest" = null ]; then
+            echo "::error::Cannot resolve the digest of $base"
+            exit 1
+          fi
           {
             echo "image=docker.io/library/${base%@*}"
             echo "digest=$digest"

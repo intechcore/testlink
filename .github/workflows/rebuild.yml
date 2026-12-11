@@ -48,6 +48,8 @@ concurrency:
 
 jobs:
   check:
+    # A dispatch from another branch must never move latest.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
