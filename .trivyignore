@@ -1,0 +1,4 @@
+# CVE-2015-6584: XSS in media/unit_testing/templates/6776.php of DataTables
+# before 1.10.8. TestLink ships DataTables 1.10.4 without the unit_testing
+# folder, so the vulnerable file is not in the image.
+CVE-2015-6584

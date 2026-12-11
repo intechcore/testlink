@@ -1,0 +1,140 @@
+#!/usr/local/bin/php
+<?php
+/**
+ * Database schema tool of the TestLink image.
+ *
+ *   testlink-db status    print the schema version, or "empty"
+ *   testlink-db install   create the schema in an empty database
+ *   testlink-db upgrade   apply the upgrade scripts from the current version
+ *
+ * It reads the database settings of the image, see config_db.inc.php.
+ * install sets the password of the user "admin" from TESTLINK_ADMIN_PASSWORD.
+ */
+
+declare(strict_types=1);
+
+require '/var/www/html/config_db.inc.php';
+
+const LATEST = 'DB 1.9.20';
+// Upgrade steps in order: the version a step starts from, and its directory.
+const UPGRADES = [
+    'DB 1.9.19' => 'alter_tables/1.9.20/mysql/DB.1.9.20',
+];
+
+$sqlDir = getenv('TESTLINK_SQL_DIR') ?: '/usr/share/testlink/sql';
+
+function fail(string $message): never
+{
+    fwrite(STDERR, "testlink-db: {$message}\n");
+    exit(1);
+}
+
+function connect(): mysqli
+{
+    mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+    [$host, $port] = array_pad(explode(':', DB_HOST, 2), 2, '3306');
+    $wait = (int) (getenv('TESTLINK_DB_WAIT') ?: '60');
+    for ($i = 0;; $i++) {
+        try {
+            $db = new mysqli($host, DB_USER, DB_PASS, DB_NAME, (int) $port);
+            $db->set_charset('utf8mb4');
+            return $db;
+        } catch (mysqli_sql_exception $e) {
+            if ($i >= $wait) {
+                fail('database ' . DB_NAME . " on {$host}:{$port} is not reachable: " . $e->getMessage());
+            }
+            sleep(1);
+        }
+    }
+}
+
+function scalar(mysqli $db, string $sql): ?string
+{
+    $row = $db->query($sql)->fetch_row();
+    return $row === null ? null : (string) $row[0];
+}
+
+function currentVersion(mysqli $db): string
+{
+    $tables = scalar($db, 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()');
+    if ($tables === '0') {
+        return 'empty';
+    }
+    $version = scalar($db, 'SELECT version FROM ' . DB_TABLE_PREFIX . 'db_version ORDER BY upgrade_ts DESC, version DESC LIMIT 1');
+    return $version ?? 'unknown';
+}
+
+/** Runs an upstream SQL file, with the table prefix filled in. */
+function runSql(mysqli $db, string $file): void
+{
+    if (!is_readable($file)) {
+        fail("missing SQL file {$file}");
+    }
+    $sql = str_replace('/*prefix*/', DB_TABLE_PREFIX, file_get_contents($file));
+    try {
+        $db->multi_query($sql);
+        do {
+            $result = $db->store_result();
+            if ($result instanceof mysqli_result) {
+                $result->free();
+            }
+        } while ($db->more_results() && $db->next_result());
+    } catch (mysqli_sql_exception $e) {
+        fail(basename($file) . ': ' . $e->getMessage());
+    }
+}
+
+if (preg_match('/^[A-Za-z0-9_]*$/', DB_TABLE_PREFIX) !== 1) {
+    fail('TESTLINK_DB_TABLE_PREFIX may hold letters, digits and _ only');
+}
+
+switch ($argv[1] ?? '') {
+    case 'status':
+        echo currentVersion(connect()), "\n";
+        break;
+
+    case 'install':
+        $secret = tl_image_env('TESTLINK_ADMIN_PASSWORD');
+        if (strlen($secret) < 12) {
+            fail('set TESTLINK_ADMIN_PASSWORD, at least 12 characters');
+        }
+        $db = connect();
+        if (currentVersion($db) !== 'empty') {
+            fail('database ' . DB_NAME . ' is not empty, use upgrade');
+        }
+        runSql($db, "{$sqlDir}/mysql/testlink_create_tables.sql");
+        runSql($db, "{$sqlDir}/mysql/testlink_create_default_data.sql");
+        // The default data sets the password "admin". Replace it with a bcrypt hash.
+        $stmt = $db->prepare('UPDATE ' . DB_TABLE_PREFIX . "users SET password = ? WHERE login = 'admin'");
+        $hash = password_hash($secret, PASSWORD_DEFAULT);
+        $stmt->bind_param('s', $hash);
+        $stmt->execute();
+        echo 'testlink-db: installed ', currentVersion($db), "\n";
+        break;
+
+    case 'upgrade':
+        $db = connect();
+        $version = currentVersion($db);
+        if ($version === 'empty') {
+            fail('database ' . DB_NAME . ' is empty, use install');
+        }
+        $applied = false;
+        foreach (UPGRADES as $from => $dir) {
+            if ($version === $from) {
+                echo "testlink-db: upgrading from {$version}\n";
+                runSql($db, "{$sqlDir}/{$dir}/step1/db_schema_update.sql");
+                runSql($db, "{$sqlDir}/{$dir}/stepZ/z_final_step.sql");
+                $version = currentVersion($db);
+                $applied = true;
+            }
+        }
+        if ($version !== LATEST) {
+            fail("cannot upgrade from {$version}, supported: " . implode(', ', array_keys(UPGRADES)) . ' to ' . LATEST);
+        }
+        echo $applied ? "testlink-db: upgraded to {$version}\n" : "testlink-db: already at {$version}\n";
+        break;
+
+    default:
+        fwrite(STDERR, "usage: testlink-db status|install|upgrade\n");
+        exit(2);
+}
