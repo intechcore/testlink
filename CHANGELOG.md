@@ -1,0 +1,20 @@
+# Changelog
+
+All notable changes to this image are recorded here. The format is loosely based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Image tags are
+`<TestLink version>-<n>`; `<n>` counts the builds for one TestLink version.
+
+## [Unreleased]
+
+### Added
+- TestLink 1.9.20 from the upstream branch `testlink_1_9_20_fixed` on PHP 8.5 and Apache.
+- Composer packages without known advisories: Smarty 4, PHPMailer 7, PhpSpreadsheet 5,
+  Guzzle 7.18 and others. The build fails when `composer audit` finds one.
+- `testlink-db` to install the schema and to upgrade it from 1.9.19.
+- Settings from `/etc/testlink/conf.d/*.php`, database access from `TESTLINK_DB_*`.
+- `X-Forwarded-*` headers count only from `TESTLINK_TRUSTED_PROXIES`, by default loopback only.
+- Behind a TLS proxy the session cookie is `Secure`.
+- Integration tests with MariaDB, OpenLDAP over LDAPS and Mailpit.
+
+### Removed
+- The REST API v1 and v2: upstream 1.9.20 removed the library they need. The REST API v3 stays.

@@ -1,0 +1,147 @@
+name: CI
+
+# Lint, tests on amd64 and arm64, and the Trivy scan of the image. Every pull
+# request runs it, and main after a merge.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run. Runs on main finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ShellCheck
+        uses: ludeeus/action-shellcheck@00cae500b08a931fb5698e11e79bfbd38e612a38 # 2.0.0
+        with:
+          scandir: .
+          severity: warning
+          # renovate: datasource=github-releases depName=koalaman/shellcheck
+          version: v0.12.0
+
+      - name: Hadolint
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: Dockerfile
+
+      # PHP syntax of the files the image adds, with the PHP of the runtime
+      # base image.
+      - name: PHP syntax
+        run: |
+          base=$(awk '$1 == "FROM" { base = $2 } END { print base }' Dockerfile)
+          docker run --rm -v "$PWD:/src:ro" -w /src --entrypoint sh "$base" -c \
+            'for f in $(find rootfs tests -name "*.php") rootfs/usr/local/bin/testlink-db; do php -l "$f" || exit 1; done'
+
+      - name: Python syntax
+        run: python3 -m py_compile tests/integration/functional.py
+
+      # Every feature and configuration path in the README has a test.
+      - name: Contract coverage
+        run: tests/contract.sh
+
+      # Checks the workflows themselves: expressions, inputs, shell in run.
+      - name: actionlint
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+
+      # Security audit of the workflows, for example template injection or
+      # credentials left in the checkout. Informational findings do not fail.
+      - name: zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: false
+          min-severity: low
+          version: 1.33.1
+
+      # Misconfigurations in the Dockerfile, before any image is built.
+      - name: Trivy config scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          exit-code: '1'
+          severity: HIGH,CRITICAL
+
+  # Both architectures are built and tested, each on a native runner.
+  test:
+    name: test (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: testlink:test
+          platforms: linux/${{ matrix.arch }}
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+
+      - name: Run the integration tests
+        run: ./tests/integration/test-integration.sh testlink:test
+
+  # Fixable vulnerabilities in the built image. CRITICAL fails the build. HIGH
+  # goes to a tracking issue only: an unrelated pull request must not turn red
+  # because Debian released a fix. The weekly rebuild picks the fix up.
+  trivy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: testlink:scan
+
+      - name: Run Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: testlink:scan
+          format: json
+          output: trivy-results.json
+          exit-code: '0'
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+
+      # Summary, tracking issue on push, and failure on CRITICAL. The same
+      # action lives in each intechcore image repository.
+      - name: Report the findings
+        uses: ./.github/actions/trivy-report
+        with:
+          report: ${{ github.event_name == 'push' }}
+          token: ${{ github.token }}

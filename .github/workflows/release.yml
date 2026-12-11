@@ -1,0 +1,331 @@
+name: Release
+
+# Builds, tests and publishes the image. Each architecture is built and
+# tested on its own job, and exactly that image is pushed by digest. Only when
+# both passed, the publish job joins them into one multi-arch image with tags
+# and creates the GitHub release.
+
+on:
+  workflow_dispatch:
+  # Called by rebuild.yml when an input of the image changed: the base
+  # image, its packages or the Dockerfile.
+  workflow_call:
+    inputs:
+      reason:
+        description: Why the image is rebuilt, goes into the release notes
+        type: string
+        default: ''
+      no_cache:
+        description: Build without the layer cache, to refresh the apt packages
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # Resolves the base image once, so both architectures record the same digest.
+  prepare:
+    # A dispatch from another branch must never move latest.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      base_image: ${{ steps.base.outputs.image }}
+      base_digest: ${{ steps.base.outputs.digest }}
+      build_date: ${{ steps.date.outputs.value }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build date
+        id: date
+        run: echo "value=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve the base image digest
+        id: base
+        run: |
+          # The last FROM is the runtime base, pinned by digest; the label
+          # keeps name and tag.
+          base=$(awk '$1 == "FROM" { base = $2 } END { print base }' Dockerfile)
+          digest=$(docker buildx imagetools inspect "$base" --format '{{json .Manifest}}' | jq -r .digest)
+          if [ -z "$digest" ] || [ "$digest" = null ]; then
+            echo "::error::Cannot resolve the digest of $base"
+            exit 1
+          fi
+          {
+            echo "image=docker.io/library/${base%@*}"
+            echo "digest=$digest"
+          } >> "$GITHUB_OUTPUT"
+          echo "Base image: $base@$digest"
+
+  build:
+    name: build (${{ matrix.arch }})
+    needs: prepare
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # no_cache applies here only. The push below takes these layers from the
+      # local builder cache, so it pushes exactly the tested image.
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: testlink:test
+          platforms: linux/${{ matrix.arch }}
+          build-args: |
+            BASE_IMAGE=${{ needs.prepare.outputs.base_image }}
+            BASE_DIGEST=${{ needs.prepare.outputs.base_digest }}
+            GIT_SHA=${{ github.sha }}
+            BUILD_DATE=${{ needs.prepare.outputs.build_date }}
+          no-cache: ${{ inputs.no_cache == true }}
+          cache-from: type=gha,scope=${{ matrix.arch }}
+
+      - name: Run the integration tests
+        run: ./tests/integration/test-integration.sh testlink:test
+
+      - name: Push the tested image by digest
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          build-args: |
+            BASE_IMAGE=${{ needs.prepare.outputs.base_image }}
+            BASE_DIGEST=${{ needs.prepare.outputs.base_digest }}
+            GIT_SHA=${{ github.sha }}
+            BUILD_DATE=${{ needs.prepare.outputs.build_date }}
+          provenance: false
+          outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+
+      # The SBOM lists the packages of the tested image. It is attached to the
+      # pushed digest as a signed attestation.
+      - name: Generate the SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: testlink:test
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+
+      - name: Attest the SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: sbom.spdx.json
+          push-to-registry: true
+
+      - name: Save the digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p build
+          echo "$DIGEST" > build/digest
+          cp sbom.spdx.json build/sbom.spdx.json
+
+      # The TestLink, PHP and Apache versions come from the image itself.
+      - name: Record the versions
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          run() {
+            docker run --rm --platform "linux/$ARCH" --entrypoint "" testlink:test "$@"
+          }
+          version=$(run sed -n "s/^define('TL_VERSION_NUMBER', '\([^']*\)');.*/\1/p" /var/www/html/cfg/const.inc.php)
+          if [ -z "$version" ]; then
+            echo "::error::Cannot read TL_VERSION_NUMBER from the image"
+            exit 1
+          fi
+          echo "TestLink $version"
+          echo "$version" > build/version
+          run php -r 'echo PHP_VERSION;' > build/php-version
+          run dpkg-query -W -f '${Version}' apache2-bin > build/httpd-version
+          docker image inspect -f '{{index .Config.Labels "io.intechcore.testlink.commit"}}' testlink:test \
+            > build/testlink-commit
+          cat build/php-version build/httpd-version build/testlink-commit
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.arch }}
+          path: build/
+          retention-days: 1
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: builds
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Determine the tag
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(cat builds/build-amd64/version)
+          if [ "$VERSION" != "$(cat builds/build-arm64/version)" ]; then
+            echo "::error::amd64 and arm64 report different versions"
+            exit 1
+          fi
+          # Each call on its own line, so a failed request fails the step: a
+          # registry error must never look like a free build number.
+          EXISTING_TAGS=$(gh api "/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${GITHUB_REPOSITORY#*/}/versions" \
+            --paginate --jq '.[].metadata.container.tags[]')
+          # Git tags stay when a package or a release is deleted, so they count
+          # as taken too. A tag never names two images.
+          EXISTING_TAGS="${EXISTING_TAGS}
+          $(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/v${VERSION}-" \
+            --jq '.[].ref | sub("^refs/tags/v"; "")')"
+          SUFFIX=1
+          while echo "$EXISTING_TAGS" | grep -qx "${VERSION}-${SUFFIX}"; do
+            SUFFIX=$((SUFFIX + 1))
+          done
+          {
+            echo "version=$VERSION"
+            echo "image_tag=${VERSION}-${SUFFIX}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Selected version: ${VERSION}-${SUFFIX}"
+
+      # Only the exact tag first. latest and the version tag move after the
+      # signing, so a failed signing never leaves them on an unsigned image.
+      - name: Create the multi-arch image
+        id: index
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          TAG: ${{ steps.version.outputs.image_tag }}
+        run: |
+          docker buildx imagetools create \
+            -t "${IMAGE}:${TAG}" \
+            "${IMAGE}@$(cat builds/build-amd64/digest)" \
+            "${IMAGE}@$(cat builds/build-arm64/digest)"
+          docker buildx imagetools inspect "${IMAGE}:${TAG}"
+          digest=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      # Signs which workflow built the image, from which commit. Users check
+      # it with: gh attestation verify oci://<image> --owner intechcore
+      - name: Attest the build provenance
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true
+
+      # Copies the signed index as it is, so the moving tags name the same
+      # digest. The check fails the release if they do not.
+      - name: Move latest and the version tag
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          VERSION: ${{ steps.version.outputs.version }}
+          DIGEST: ${{ steps.index.outputs.digest }}
+        run: |
+          docker buildx imagetools create \
+            -t "${IMAGE}:${VERSION}" \
+            -t "${IMAGE}:latest" \
+            "${IMAGE}@${DIGEST}"
+          for tag in "$VERSION" latest; do
+            moved=$(docker buildx imagetools inspect "${IMAGE}:${tag}" --format '{{json .Manifest}}' | jq -r .digest)
+            if [ "$moved" != "$DIGEST" ]; then
+              echo "::error::${IMAGE}:${tag} names ${moved}, not the signed ${DIGEST}"
+              exit 1
+            fi
+          done
+
+      # gh creates the tag through the API, so the checkout keeps no
+      # credentials. The notes summarize the release from the rebuild reason
+      # and CHANGELOG.md, list the components and fold the commits since the
+      # previous release below, see .github/scripts/release-notes.sh.
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ steps.version.outputs.image_tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          REASON: ${{ inputs.reason }}
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+          BASE_IMAGE: ${{ needs.prepare.outputs.base_image }}
+          BASE_DIGEST: ${{ needs.prepare.outputs.base_digest }}
+        run: |
+          # The last release before this commit, not the highest version: a
+          # withdrawn higher version must not stay the base of every later note.
+          # The nearest tagged commit in the history, and of its tags the highest,
+          # since a rebuild tags the same commit again. git describe would pick
+          # any of them. awk takes the first line with a tag, whatever else git
+          # decorates, and reads to the end, so the pipe of git log never breaks.
+          PREV_TAG=$(git log --format=%D --decorate-refs='refs/tags/v*' "$GITHUB_SHA" |
+            awk '/tag: / && !found { found = NR } NR == found' | tr ',' '\n' |
+            sed -n -E 's/^ *tag: (v[^ ]+)$/\1/p' | sort -V | tail -1)
+          PREV_TAG="$PREV_TAG" PRODUCT=TestLink .github/scripts/release-notes.sh \
+            "TestLink=${VERSION}" \
+            "TestLink commit=$(cat builds/build-amd64/testlink-commit)" \
+            "PHP=$(cat builds/build-amd64/php-version)" \
+            "Apache HTTPD=$(cat builds/build-amd64/httpd-version)" \
+            "Base image=${BASE_IMAGE#docker.io/library/}" \
+            "Base image digest=${BASE_DIGEST}" > release_notes.md
+          cat release_notes.md
+          # The signed provenance and the SBOMs travel with the release.
+          mkdir -p assets
+          cp "$PROVENANCE" "assets/testlink-${TAG}.intoto.jsonl"
+          cp builds/build-amd64/sbom.spdx.json "assets/testlink-${TAG}-amd64.spdx.json"
+          cp builds/build-arm64/sbom.spdx.json "assets/testlink-${TAG}-arm64.spdx.json"
+          # Never attach a release to an existing tag: gh would reuse its commit.
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "::error::tag ${TAG} already exists"
+            exit 1
+          fi
+          gh release create "$TAG" assets/* --target "$GITHUB_SHA" --title "$TAG" \
+            --notes-file release_notes.md

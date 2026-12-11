@@ -1,0 +1,198 @@
+name: Rebuild
+
+# Checks the published image and releases a new build (1.9.20-1 -> 1.9.20-2)
+# when one of these is true:
+#   - the base image digest pinned in FROM differs from the one the image was
+#     built on (Renovate updated the digest after Debian rebuilt the tag)
+#   - Trivy finds fixable CRITICAL or HIGH vulnerabilities in Debian packages
+#     of the published image. Debian ships security fixes as package updates, which change no
+#     file in git.
+#   - apt has a newer version of a package of the running server: apache2ctl,
+#     httpd, the enabled modules, the PHP extensions and the libraries they link. Debian also ships
+#     fixes without a CVE that Trivy rates. See
+#     .github/scripts/runtime-package-updates.sh.
+#   - an input of the image changed since the commit the image was built from
+#     (org.opencontainers.image.revision): the Dockerfile with the pinned
+#     TestLink commit, the composer lock file or the files in rootfs/
+# It runs every night, and on every push to main that changes an input, so a
+# merged Renovate update releases by itself.
+
+on:
+  schedule:
+    - cron: '30 2 * * *'
+  push:
+    branches: [main]
+    # The inputs of the image, and the check itself. Keep this list in sync
+    # with INPUTS in the Decide step.
+    paths:
+      - Dockerfile
+      - composer/**
+      - rootfs/**
+      - .github/workflows/rebuild.yml
+      - .github/scripts/runtime-package-updates.sh
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+# No default token permissions. Each job asks for what it needs.
+permissions: {}
+
+# One check and release at a time. A run that waits starts after the previous
+# release, so it compares with that image: a burst of pushes never publishes
+# two builds for the same change.
+concurrency:
+  group: rebuild
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # A dispatch from another branch must never move latest.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      rebuild: ${{ steps.decide.outputs.rebuild }}
+      reason: ${{ steps.decide.outputs.reason }}
+    steps:
+      # The full history, to compare the inputs with the commit of the image.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull published image
+        id: published
+        run: |
+          image="${REGISTRY}/${IMAGE_NAME}:latest"
+          docker pull -q --platform linux/amd64 "$image"
+          digest=$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.base.digest"}}' "$image")
+          revision=$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
+          {
+            echo "image=$image"
+            echo "base_digest=$digest"
+            echo "revision=$revision"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Resolve upstream base image digest
+        id: upstream
+        run: |
+          # The last FROM is the runtime base; the first one builds the source.
+          base=$(awk '$1 == "FROM" { base = $2 } END { print base }' Dockerfile)
+          # Without pipefail, a failed inspect leaves jq nothing to read and an empty
+          # digest, which the decision would take for a rebuilt base and release.
+          digest=$(docker buildx imagetools inspect "$base" --format '{{json .Manifest}}' | jq -r .digest)
+          if [ -z "$digest" ] || [ "$digest" = null ]; then
+            echo "::error::Cannot resolve the digest of $base"
+            exit 1
+          fi
+          {
+            echo "image=$base"
+            echo "digest=$digest"
+          } >> "$GITHUB_OUTPUT"
+
+      # As root, since apt needs it. The script prints one line per package.
+      - name: Check runtime package updates
+        id: packages
+        env:
+          IMAGE: ${{ steps.published.outputs.image }}
+        run: |
+          updates=$(docker run --rm --user 0 --entrypoint "" \
+            -v "$PWD/.github/scripts:/scripts:ro" "$IMAGE" /scripts/runtime-package-updates.sh)
+          echo "updates=$(echo "$updates" | paste -sd, - | sed 's/,/, /g')" >> "$GITHUB_OUTPUT"
+
+      - name: Scan published image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.published.outputs.image }}
+          format: json
+          output: trivy-results.json
+          exit-code: '0'
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+
+      - name: Decide
+        id: decide
+        env:
+          BASE: ${{ steps.upstream.outputs.image }}
+          BUILT_ON: ${{ steps.published.outputs.base_digest }}
+          UPSTREAM: ${{ steps.upstream.outputs.digest }}
+          REVISION: ${{ steps.published.outputs.revision }}
+          UPDATES: ${{ steps.packages.outputs.updates }}
+          # The files that go into the image. Keep the list in sync with the
+          # push paths above.
+          INPUTS: Dockerfile composer rootfs
+        run: |
+          # Only findings in Debian packages count: the rebuild upgrades those. A
+          # binary copied or downloaded in, such as container-healthcheck or
+          # supercronic, changes only with a new pinned version, which Renovate
+          # brings as an input change. Its findings stay in the Trivy issue.
+          # One entry per fixable finding, "CVE in package version (fixed in
+          # version)", for the release notes. At most ten are named.
+          findings=$(jq -r '[.Results[]? | select(.Class == "os-pkgs") | .Vulnerabilities[]?
+            | "\(.VulnerabilityID) in \(.PkgName) \(.InstalledVersion) (fixed in \(.FixedVersion))"] | unique
+            | (.[:10] | join(", ")) + (if length > 10 then ", and \(length - 10) more" else "" end)' trivy-results.json)
+          fixable=$(jq '[.Results[]? | select(.Class == "os-pkgs") | .Vulnerabilities[]? | .VulnerabilityID + .PkgName] | unique | length' trivy-results.json)
+          reasons=()
+          if [ "$BUILT_ON" != "$UPSTREAM" ]; then
+            reasons+=("Base image ${BASE%@*} rebuilt upstream (digest ${BUILT_ON:-unknown} -> ${UPSTREAM}).")
+          fi
+          if [ "$fixable" -gt 0 ]; then
+            reasons+=("Fixes ${fixable} CRITICAL/HIGH vulnerabilities in Debian packages found by Trivy: ${findings}.")
+          fi
+          if [ -n "$UPDATES" ]; then
+            reasons+=("Debian updated packages of the running server: ${UPDATES}.")
+          fi
+          # INPUTS is a list of paths, split on purpose.
+          # shellcheck disable=SC2086
+          if [ -z "$REVISION" ] || ! git cat-file -e "${REVISION}^{commit}" 2>/dev/null; then
+            echo "::warning::The image names no known commit (${REVISION:-none}), its inputs are not compared."
+          else
+            changed=$(git diff --name-only "$REVISION" HEAD -- $INPUTS)
+            if [ -n "$changed" ]; then
+              reasons+=("Image inputs changed since ${REVISION:0:7}: $(echo "$changed" | paste -sd, - | sed 's/,/, /g').")
+            fi
+          fi
+
+          if [ ${#reasons[@]} -eq 0 ]; then
+            echo "rebuild=false" >> "$GITHUB_OUTPUT"
+            echo "No rebuild needed: base image, image inputs and server packages unchanged, no fixable findings." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          reason=$(printf '%s ' "${reasons[@]}")
+          {
+            echo "rebuild=true"
+            echo "reason=${reason% }"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## Rebuild needed"
+            printf -- '- %s\n' "${reasons[@]}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    needs: check
+    if: needs.check.outputs.rebuild == 'true'
+    # A called workflow gets at most these permissions. The release signs the
+    # image and the SBOMs, so it needs id-token and attestations too.
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release.yml
+    with:
+      reason: ${{ needs.check.outputs.reason }}
+      no_cache: true
