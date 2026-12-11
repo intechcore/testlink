@@ -2,8 +2,8 @@
 # The upstream source is pinned by commit. Its composer dependencies are
 # replaced by composer/composer.lock, which carries no known advisories.
 
-# renovate: datasource=git-refs depName=https://github.com/TestLinkOpenSourceTRMS/testlink-code currentValue=testlink_1_9_20_fixed
-ARG TESTLINK_COMMIT=9a9d13ce2ce88464c271068312685fe709618009
+# renovate: datasource=git-refs depName=https://github.com/TestLinkOpenSourceTRMS/testlink-code currentValue=1.9.20
+ARG TESTLINK_COMMIT=2f6a6f4dd0cd500258f0f4ddf0eeb3fd93714433
 
 # ---------------------------------------------------------------------------
 # Source: the upstream tree at the pinned commit, without the parts the image
@@ -35,7 +35,7 @@ RUN rm -rf vendor composer.phar .git* .circleci .devcontainer .idea .squash.yml 
 # ---------------------------------------------------------------------------
 # Runtime
 # ---------------------------------------------------------------------------
-FROM php:8.5.13-apache-trixie@sha256:256c25149bca6639f538ece3c5dda90684409227dec546b87ca174950569b8f1
+FROM php:8.6.0-apache-trixie@sha256:17e914da4f48db2a395f3a9e69206cd311b2d8dfdebc802477a31a69a246ecff
 
 ARG TESTLINK_COMMIT
 LABEL org.opencontainers.image.title="testlink" \
@@ -97,7 +97,7 @@ EXPOSE 8080
 
 # The healthcheck asks Apache on loopback with a static binary, so the image
 # needs no curl: https://github.com/intechcore/container-healthcheck
-COPY --from=ghcr.io/intechcore/container-healthcheck:0.1.5@sha256:11b6d18f7aaf65f3fc34afc6fa7ff7a83570dee6f11e4cc913cc09ed06ebbef4 \
+COPY --from=ghcr.io/intechcore/container-healthcheck:0.1.6@sha256:102b99c45ae846f37aa11f1926c8c2c8591345c214558c82c1c4322dd27ff8f3 \
     /container-healthcheck /usr/local/bin/container-healthcheck
 ENV HEALTHCHECK_PORT=8080 \
     HEALTHCHECK_PATH=/login.php
