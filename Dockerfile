@@ -86,7 +86,7 @@ RUN sed -i 's/^Listen 80$/Listen 8080/' /etc/apache2/ports.conf \
     && rm -rf /var/www/html/gui/templates_c /var/www/html/logs /var/www/html/upload_area \
     && mkdir -p /var/testlink/upload_area /var/testlink/logs /var/testlink/templates_c \
     && chown -R www-data:www-data /var/testlink /var/run/apache2 /var/log/apache2 \
-    && chmod 0755 /usr/local/bin/testlink-db
+    && chmod 0755 /usr/local/lib/testlink/testlink-db.php
 
 ENV TESTLINK_TEMPLATES_C=/var/testlink/templates_c/ \
     TESTLINK_LOG_PATH=/var/testlink/logs/ \
