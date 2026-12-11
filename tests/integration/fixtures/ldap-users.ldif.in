@@ -1,0 +1,19 @@
+# Test users for the LDAP login tests. Synthetic data. The test script
+# fills in the random secrets and writes the result to .work/ldap/.
+dn: uid=dave,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+cn: Dave Example
+givenName: Dave
+sn: Example
+uid: dave
+mail: dave@example.org
+userPassword: @DAVE_SECRET@
+
+dn: uid=erin,ou=people,dc=example,dc=org
+objectClass: inetOrgPerson
+cn: Erin Example
+givenName: Erin
+sn: Example
+uid: erin
+mail: erin@example.org
+userPassword: @ERIN_SECRET@

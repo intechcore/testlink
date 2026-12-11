@@ -1,0 +1,97 @@
+# Integration test stack: TestLink, MariaDB, OpenLDAP with TLS and Mailpit.
+# tests/integration/test-integration.sh starts and stops it. It creates the
+# random credentials in .work/ and exports them for this file.
+
+x-testlink: &testlink
+  image: ${IMAGE:-testlink:test}
+  depends_on:
+    mariadb:
+      condition: service_healthy
+    ldap:
+      condition: service_healthy
+  environment: &testlink-env
+    TESTLINK_DB_HOST: mariadb
+    TESTLINK_DB_NAME: testlink
+    TESTLINK_DB_USER: testlink
+    TESTLINK_DB_PASSWORD_FILE: /run/secrets/db
+    TESTLINK_ADMIN_PASSWORD_FILE: /run/secrets/admin
+    TEST_LDAP_BIND_SECRET: ${TEST_LDAP_READONLY_SECRET:?}
+    # libldap verifies the LDAPS certificate against this CA.
+    LDAPTLS_CACERT: /certs/ca.crt
+  healthcheck:
+    interval: 2s
+    start_period: 0s
+
+x-testlink-volumes: &testlink-volumes
+  - ./.work/certs/ca.crt:/certs/ca.crt:ro
+  - ./.work/secrets/db:/run/secrets/db:ro
+  - ./.work/secrets/admin:/run/secrets/admin:ro
+  - ./fixtures/conf.d:/etc/testlink/conf.d:ro
+
+services:
+  mariadb:
+    image: mariadb:11.8.10@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+    environment:
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/root
+      MARIADB_DATABASE: testlink
+      MARIADB_USER: testlink
+      MARIADB_PASSWORD_FILE: /run/secrets/db
+    volumes:
+      - ./.work/secrets/root:/run/secrets/root:ro
+      - ./.work/secrets/db:/run/secrets/db:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      retries: 60
+
+  # LDAP server for the login tests, from intechcore/openldap. The
+  # certificate names ldap.test only; wrong.test reaches the same server.
+  ldap:
+    image: ghcr.io/intechcore/openldap:2.6.16-8@sha256:54ec1f582a0e1f73be9f9379aee68c38555d66b1a057eab78563311e1489bd11
+    environment:
+      LDAP_ORGANISATION: "Example Inc."
+      LDAP_DOMAIN: "example.org"
+      LDAP_ADMIN_PASSWORD: ${TEST_LDAP_ADMIN_SECRET:?}
+      LDAP_READONLY_USER: "true"
+      LDAP_READONLY_USER_PASSWORD: ${TEST_LDAP_READONLY_SECRET:?}
+      LDAP_TLS: "true"
+      LDAP_TLS_VERIFY_CLIENT: "never"
+    volumes:
+      - ./.work/ldap:/bootstrap:ro
+      - ./.work/certs:/container/certs:ro
+    networks:
+      default:
+        aliases: [ldap.test, wrong.test]
+
+  mailpit:
+    image: axllent/mailpit:v1.35.0@sha256:e8e223dffcee725fc0e54371980e4c640a8994bcc38426a381f71988ef0749ec
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-18025}:8025"
+
+  testlink:
+    <<: *testlink
+    ports:
+      - "127.0.0.1:${TESTLINK_PORT:-18080}:8080"
+    volumes: *testlink-volumes
+
+  # The same image with an LDAP server name the certificate does not cover.
+  testlink-badtls:
+    <<: *testlink
+    ports:
+      - "127.0.0.1:${TESTLINK_BADTLS_PORT:-18081}:8080"
+    volumes:
+      - ./.work/certs/ca.crt:/certs/ca.crt:ro
+      - ./.work/secrets/db:/run/secrets/db:ro
+      - ./.work/secrets/admin:/run/secrets/admin:ro
+      # fixtures/conf.d plus fixtures/conf-badtls.d, merged by the test script.
+      - ./.work/conf-badtls.d:/etc/testlink/conf.d:ro
+
+  # Points at the database that the migration test upgrades from 1.9.19.
+  testlink-migrated:
+    <<: *testlink
+    environment:
+      <<: *testlink-env
+      TESTLINK_DB_NAME: testlink119
+    ports:
+      - "127.0.0.1:${TESTLINK_MIGRATED_PORT:-18082}:8080"
+    volumes: *testlink-volumes
