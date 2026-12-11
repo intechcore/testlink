@@ -21,7 +21,7 @@ with a hardened Apache and PHP setup.
 services:
   testlink:
     # renovate: image=ghcr.io/intechcore/testlink
-    image: ghcr.io/intechcore/testlink:1.9.20-1
+    image: ghcr.io/intechcore/testlink:1.9.20-5
     ports:
       - "8080:8080"
     environment:
