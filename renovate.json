@@ -1,0 +1,54 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>intechcore/renovate-config"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Update the image tag in the README quick start",
+      "managerFilePatterns": [
+        "/^README\\.md$/"
+      ],
+      "matchStrings": [
+        "# renovate: image=ghcr\\.io/intechcore/testlink\\n\\s*image: ghcr\\.io/intechcore/testlink:(?<currentValue>[\\d.]+-\\d+)"
+      ],
+      "depNameTemplate": "ghcr.io/intechcore/testlink",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Upstream TestLink commit on the maintenance branch, in the Dockerfile ARG",
+      "managerFilePatterns": [
+        "/^Dockerfile$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=git-refs depName=(?<depName>\\S+) currentValue=(?<currentValue>\\S+)\\nARG TESTLINK_COMMIT=(?<currentDigest>[0-9a-f]{40})"
+      ],
+      "datasourceTemplate": "git-refs"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Own image on ghcr.io. Every release publishes the exact build tag (1.9.20-1) next to the moving tag (1.9.20) and latest. Regex versioning tracks only the exact one and orders by the build number. Docker versioning would read -N as a compatibility tag and hide rebuilds.",
+      "matchPackageNames": [
+        "ghcr.io/intechcore/testlink",
+        "ghcr.io/intechcore/openldap"
+      ],
+      "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)$"
+    },
+    {
+      "description": "A new upstream TestLink commit changes the application: never merge it without a review of the upstream diff.",
+      "matchDatasources": [
+        "git-refs"
+      ],
+      "matchDepNames": [
+        "https://github.com/TestLinkOpenSourceTRMS/testlink-code"
+      ],
+      "automerge": false
+    }
+  ],
+  "lockFileMaintenance": {
+    "enabled": true
+  }
+}

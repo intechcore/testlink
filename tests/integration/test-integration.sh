@@ -161,13 +161,13 @@ APP="$(compose ps -q testlink)"
 # ------------------------------------------------------------------
 echo ""
 echo "--- Image ---"
-# Contract: Apache runs as www-data, not root
+# Contract: Apache runs as www-data on port 8080, never as root
 check "Apache runs as www-data" test "$(docker exec "$APP" id -un)" = "www-data"
 check "no process runs as root" bash -c "! docker top '$APP' -o user | tail -n +2 | grep -qw root"
 check "the image listens on 8080" bash -c "docker image inspect '$IMAGE' -f '{{json .Config.ExposedPorts}}' | grep -q '8080/tcp'"
-# Contract: the code is read-only for the web server
+# Contract: The code is read-only for the web server
 check "the code is not writable by the web server" bash -c "! docker exec '$APP' touch /var/www/html/probe.php"
-# Contract: no installer in the web root
+# Contract: No installer in the web root
 check "no installer in the web root" bash -c "! docker exec '$APP' test -e /var/www/html/install"
 check "PHP 8.5 with mysqli, ldap and gd" docker exec "$APP" php -r \
     'exit(PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION === "8.5" && extension_loaded("mysqli") && extension_loaded("ldap") && extension_loaded("gd") ? 0 : 1);'
@@ -177,7 +177,7 @@ check "healthcheck reports healthy" test "$(docker inspect -f '{{.State.Health.S
 # ------------------------------------------------------------------
 echo ""
 echo "--- Schema tool ---"
-# Contract: testlink-db install, upgrade and status
+# Contract: `testlink-db` installs the schema and upgrades it from 1.9.19
 check "install created DB 1.9.20" test "$(docker exec "$APP" testlink-db status)" = "DB 1.9.20"
 check "install refuses a non-empty database" bash -c "! docker exec '$APP' testlink-db install"
 check "migration started at DB 1.9.19" test "$MIGRATION_BEFORE" = "DB 1.9.19"
@@ -191,7 +191,7 @@ check "a wrong database password fails clearly" bash -c \
 # ------------------------------------------------------------------
 echo ""
 echo "--- Web server security ---"
-# Contract: files outside the application are not served
+# Contract: Code, configuration, logs and uploads are never served
 for path in /install/ /docs/ /vendor/autoload.php /config_db.inc.php /custom_config.inc.php \
     /config.inc.php /logs/ /upload_area/ /cfg/const.inc.php /custom/ /locale/en_GB/strings.txt \
     /lib/functions/common.php /gui/templates_c/ /composer.json /CHANGELOG /LICENSE /README.md \
@@ -203,7 +203,7 @@ check "CKEditor config stays reachable" test "$(status_of "$BASE_URL/cfg/tl_cked
 check "no directory listing" bash -c "! curl -s '$BASE_URL/gui/themes/' | grep -qi 'Index of'"
 check "TRACE is disabled" test "$(status_of -X TRACE "$BASE_URL/login.php")" = "405"
 HEADERS="$(curl -sI "$BASE_URL/login.php")"
-# Contract: security headers on every response
+# Contract: Security headers on every response
 for header in "X-Content-Type-Options: nosniff" "X-Frame-Options: SAMEORIGIN" "Referrer-Policy: same-origin"; do
     check "header $header" grep -qi "^$header" <<< "$HEADERS"
 done
@@ -213,7 +213,7 @@ check "session cookie is HttpOnly and SameSite" bash -c \
     'grep -i "^Set-Cookie: PHPSESSID" <<< "$1" | grep -i HttpOnly | grep -qi SameSite=Lax' _ "$HEADERS"
 check "no PHP error text in the login page" bash -c "! curl -s '$BASE_URL/login.php' | grep -Eqi 'Warning:|Fatal error|Deprecated:|Notice:'"
 
-# Contract: X-Forwarded-* headers count only from trusted proxies
+# Contract: `X-Forwarded-*` headers count only from trusted proxies
 proxy() {
     # shellcheck disable=SC2016  # PHP code, expanded by PHP
     docker exec "$APP" php -d auto_prepend_file= -r '
@@ -254,7 +254,7 @@ else
     fail "functional tests"
 fi
 
-# Contract: uploads are stored outside the web root
+# Contract: Uploads are stored outside the web root
 check "attachments land in /var/testlink/upload_area" bash -c \
     "docker exec '$APP' find /var/testlink/upload_area -type f | grep -q ."
 check "no uploaded file in the web root" bash -c \

@@ -72,7 +72,12 @@ services:
     <<: *testlink
     ports:
       - "127.0.0.1:${TESTLINK_PORT:-18080}:8080"
-    volumes: *testlink-volumes
+    volumes:
+      - ./.work/certs/ca.crt:/certs/ca.crt:ro
+      - ./.work/secrets/db:/run/secrets/db:ro
+      - ./.work/secrets/admin:/run/secrets/admin:ro
+      - ./fixtures/conf.d:/etc/testlink/conf.d:ro
+      - testlink-data:/var/testlink
 
   # The same image with an LDAP server name the certificate does not cover.
   testlink-badtls:
@@ -95,3 +100,6 @@ services:
     ports:
       - "127.0.0.1:${TESTLINK_MIGRATED_PORT:-18082}:8080"
     volumes: *testlink-volumes
+
+volumes:
+  testlink-data:

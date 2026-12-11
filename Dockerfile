@@ -47,6 +47,8 @@ LABEL org.opencontainers.image.title="testlink" \
       org.opencontainers.image.authors="Sergey Grigoriev <s.grigoriev@intechcore.com>" \
       io.intechcore.testlink.commit="${TESTLINK_COMMIT}"
 
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 # PHP extensions TestLink needs: mysqli (database), ldap (login), gd
 # (charts), zip and intl (spreadsheet export). The compilers and headers of
 # the base image ($PHPIZE_DEPS) go away in the same layer, with curl and xz.
@@ -115,4 +117,5 @@ LABEL org.opencontainers.image.version="${VERSION}" \
 
 # SIGWINCH is the graceful stop of Apache: running requests finish first.
 STOPSIGNAL SIGWINCH
-USER www-data
+# www-data
+USER 33:33

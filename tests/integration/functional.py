@@ -80,6 +80,7 @@ def is_error(answer):
 
 
 def test_login():
+    # Contract: LDAP login over LDAPS with a verified certificate
     print("[login]")
     report("admin logs in with a local password", Browser(BASE_URL).login("admin", ADMIN_SECRET))
     report("a wrong local password is rejected", not Browser(BASE_URL).login("admin", "wrong-" + ADMIN_SECRET))
@@ -97,6 +98,7 @@ def test_login():
 
 
 def test_workflow():
+    # Contract: The XML-RPC API, attachments and the Excel export
     print("[XML-RPC workflow]")
     api = rpc(BASE_URL)
     key = {"devKey": DEVKEY}
@@ -182,6 +184,7 @@ def test_workflow():
 
 
 def test_mail():
+    # Contract: Mail over SMTP
     print("[mail]")
     browser = Browser(BASE_URL)
     fields = browser.csrf("/lostPassword.php")
