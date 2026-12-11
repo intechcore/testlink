@@ -71,10 +71,17 @@ class Browser:
         return status, body.decode("utf-8", "replace")
 
     def csrf(self, path):
-        page = self.get(path)[2].decode("utf-8", "replace")
-        name = re.search(r"name='CSRFName' value='([^']+)'", page)
-        token = re.search(r"name='CSRFToken' value='([^']+)'", page)
-        return {"CSRFName": name.group(1), "CSRFToken": token.group(1)}
+        # A container that just turned healthy can still answer without the form.
+        for _ in range(5):
+            status, _, body = self.get(path)
+            page = body.decode("utf-8", "replace")
+            name = re.search(r"name='CSRFName' value='([^']+)'", page)
+            token = re.search(r"name='CSRFToken' value='([^']+)'", page)
+            if name and token:
+                return {"CSRFName": name.group(1), "CSRFToken": token.group(1)}
+            time.sleep(2)
+        excerpt = re.sub(r"\s+", " ", page)[:600]
+        raise AssertionError(f"no CSRF token in {path}, status {status}: {excerpt}")
 
     def login(self, user, secret):
         fields = self.csrf("/login.php")
