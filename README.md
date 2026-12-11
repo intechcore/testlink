@@ -147,7 +147,9 @@ image does not serve them.
 
 1. Back up the database and the upload folder of the old installation.
 2. Dump the old database and import it into the new MariaDB.
-3. Copy the old `upload_area` into the volume, to `/var/testlink/upload_area`.
+3. Copy the old `upload_area` into the volume, to `/var/testlink/upload_area`. Then give it to
+   `www-data`: `docker compose run --rm -u 0 testlink chown -R 33:33 /var/testlink/upload_area`.
+   Bitnami wrote it as UID 1001, and TestLink cannot add files to those folders.
 4. Run `docker compose run --rm testlink testlink-db upgrade`. On an error, restore the backup.
 5. Start the service. Old MD5 passwords keep working.
 

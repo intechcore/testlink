@@ -40,7 +40,8 @@ function connect(): mysqli
     // Host and port from the environment: DB_HOST joins them, which breaks IPv6.
     $host = trim(tl_image_env('TESTLINK_DB_HOST', 'mariadb'), '[]');
     $port = tl_image_env('TESTLINK_DB_PORT', '3306');
-    $wait = (int) (getenv('TESTLINK_DB_WAIT') ?: '60');
+    $wait = getenv('TESTLINK_DB_WAIT');
+    $wait = ($wait === false || $wait === '') ? 60 : (int) $wait;
     for ($i = 0;; $i++) {
         try {
             $db = new mysqli($host, DB_USER, DB_PASS, DB_NAME, (int) $port);
@@ -126,7 +127,11 @@ switch ($argv[1] ?? '') {
         break;
 
     case 'install':
-        $secret = tl_image_env('TESTLINK_ADMIN_PASSWORD');
+        try {
+            $secret = tl_image_env('TESTLINK_ADMIN_PASSWORD');
+        } catch (RuntimeException $e) {
+            fail($e->getMessage());
+        }
         if (strlen($secret) < 12) {
             fail('set TESTLINK_ADMIN_PASSWORD, at least 12 characters');
         }
@@ -137,15 +142,27 @@ switch ($argv[1] ?? '') {
             fail('TESTLINK_ADMIN_PASSWORD is not usable: ' . $e->getMessage());
         }
         $db = connect();
+        $before = currentVersion($db);
         // One install at a time: a second run must not drop the tables of the first.
         lock($db);
-        if (currentVersion($db) !== 'empty') {
+        $version = currentVersion($db);
+        if (in_array($before, ['empty', 'unknown'], true) && $version === LATEST) {
+            // Another container started at the same time and installed first.
+            // Before the lock its schema may have been half created: "unknown".
+            echo "testlink-db: already installed {$version} by another run\n";
+            break;
+        }
+        if ($version !== 'empty') {
             fail('database ' . DB_NAME . ' is not empty, use upgrade');
         }
         // MySQL cannot roll back DDL. On any error drop what the run created,
         // so no admin with the default password stays and a retry works.
         try {
             runSql($db, "{$sqlDir}/mysql/testlink_create_tables.sql");
+            // The default data holds INSERTs only, into InnoDB tables. One
+            // transaction with the new password: a killed run leaves no admin
+            // with the password "admin" behind.
+            $db->begin_transaction();
             runSql($db, "{$sqlDir}/mysql/testlink_create_default_data.sql");
             // The default data sets the password "admin". Replace it with a bcrypt hash.
             $stmt = $db->prepare('UPDATE ' . DB_TABLE_PREFIX . "users SET password = ? WHERE login = 'admin'");
@@ -154,8 +171,10 @@ switch ($argv[1] ?? '') {
             if ($stmt->affected_rows !== 1) {
                 throw new RuntimeException('the default data holds no user admin');
             }
+            $db->commit();
         } catch (\Throwable $e) {
             try {
+                $db->rollback();
                 dropAllTables($db);
             } catch (\Throwable $cleanup) {
                 fail('install failed: ' . $e->getMessage() . '. Cleanup failed too: ' . $cleanup->getMessage()

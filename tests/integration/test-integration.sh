@@ -33,7 +33,7 @@ cleanup() {
     if [[ $rc -ne 0 || $FAIL -ne 0 ]]; then
         echo ""
         echo "--- Logs ---"
-        compose logs --no-color --tail=40 testlink testlink-migrated 2>&1 | sed 's/^/    /' || true
+        compose logs --no-color --tail=40 mariadb ldap testlink testlink-badtls testlink-migrated 2>&1 | sed 's/^/    /' || true
     fi
     echo ""
     echo "--- Cleanup ---"
@@ -183,19 +183,24 @@ check "install refuses a non-empty database" bash -c "docker exec '$APP' testlin
 check "migration started at DB 1.9.19" test "$MIGRATION_BEFORE" = "DB 1.9.19"
 check "upgrade reports DB 1.9.20" grep -q "upgraded to DB 1.9.20" <<< "$MIGRATION_OUTPUT"
 check "a second upgrade changes nothing" grep -q "already at DB 1.9.20" <<< "$MIGRATION_AGAIN"
-check "install refuses a short admin password" bash -c \
-    "docker exec -e TESTLINK_ADMIN_PASSWORD_FILE= -e TESTLINK_ADMIN_PASSWORD=short '$APP' testlink-db install 2>&1 | grep -q 'at least 12'"
 check "a wrong database password fails clearly" bash -c \
     "docker exec -e TESTLINK_DB_PASSWORD_FILE= -e TESTLINK_DB_PASSWORD=wrong -e TESTLINK_DB_WAIT=1 '$APP' testlink-db status 2>&1 | grep -q 'not reachable'"
-check "an admin password with a NUL byte fails before any table" bash -c \
-    "docker exec -u 0 '$APP' sh -c 'printf \"0123456789abcd\\000x\" > /tmp/nul-secret' &&
-     docker exec -e TESTLINK_ADMIN_PASSWORD_FILE=/tmp/nul-secret '$APP' testlink-db install 2>&1 | grep -q 'not usable'"
 check "an unreadable secret file fails clearly" bash -c \
     "docker exec -e TESTLINK_DB_PASSWORD_FILE=/run/secrets/missing '$APP' testlink-db status 2>&1 | grep -q 'cannot read /run/secrets/missing'"
 
 # A scratch database for the failure cases of install and status.
 db_root -e "CREATE DATABASE tlscratch; GRANT ALL ON tlscratch.* TO 'testlink'@'%';"
 scratch() { docker exec -e TESTLINK_DB_NAME=tlscratch "$@"; }
+# A bad admin password fails with exit 1 and leaves the database empty.
+docker exec -u 0 "$APP" sh -c 'printf "0123456789abcd\000x" > /tmp/nul-secret'
+for case in "TESTLINK_ADMIN_PASSWORD=short|at least 12" "TESTLINK_ADMIN_PASSWORD_FILE=/tmp/nul-secret|not usable" \
+    "TESTLINK_ADMIN_PASSWORD_FILE=/run/secrets/missing|cannot read"; do
+    setting=${case%%|*}
+    rc=0
+    out=$(scratch -e TESTLINK_ADMIN_PASSWORD_FILE= -e "$setting" "$APP" testlink-db install 2>&1) || rc=$?
+    check "install refuses $setting" bash -c '[[ $1 -eq 1 ]] && grep -q "$2" <<< "$3"' _ "$rc" "${case#*|}" "$out"
+    check "the database stays empty after $setting" test "$(scratch "$APP" testlink-db status)" = "empty"
+done
 # The default data fails after the tables exist: install must leave no table behind.
 docker exec "$APP" sh -c 'mkdir -p /tmp/sql/mysql && cp /usr/share/testlink/sql/mysql/testlink_create_tables.sql /tmp/sql/mysql/ &&
     echo "INSERT INTO no_such_table VALUES (1);" > /tmp/sql/mysql/testlink_create_default_data.sql'
@@ -203,6 +208,14 @@ SCRATCH_INSTALL="$(scratch -e TESTLINK_SQL_DIR=/tmp/sql "$APP" testlink-db insta
 check "a failed install reports it" grep -q "install failed, the database is empty again" <<< "$SCRATCH_INSTALL"
 check "a failed install leaves an empty database" test "$(scratch "$APP" testlink-db status)" = "empty"
 check "install works after a failed install" bash -c "docker exec -e TESTLINK_DB_NAME=tlscratch '$APP' testlink-db install | grep -q 'installed DB 1.9.20'"
+# Two containers install at the same time: both succeed, one schema.
+db_root -e "DROP DATABASE tlscratch; CREATE DATABASE tlscratch;"
+scratch "$APP" testlink-db install > "$WORK/install-a.log" 2>&1 & first=$!
+scratch "$APP" testlink-db install > "$WORK/install-b.log" 2>&1 & second=$!
+rc_a=0; wait "$first" || rc_a=$?
+rc_b=0; wait "$second" || rc_b=$?
+check "two installs at the same time both succeed" test "$rc_a$rc_b" = "00"
+check "one of them reports the other install" grep -q "by another run" "$WORK/install-a.log" "$WORK/install-b.log"
 db_root -e "DROP DATABASE tlscratch; CREATE DATABASE tlscratch; CREATE TABLE tlscratch.other (id INT);"
 check "a database of another application reports unknown" test "$(scratch "$APP" testlink-db status)" = "unknown"
 check "upgrade refuses a database of another application" bash -c \
