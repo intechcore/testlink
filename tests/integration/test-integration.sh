@@ -141,7 +141,11 @@ for file in testlink_create_tables.sql testlink_create_default_data.sql; do
     curl -fsSL "$TL1919_SQL_URL/$file" | sed 's#/\*prefix\*/##g' | db_root testlink119
 done
 PROJECT_KEY="$(random_token)$(random_token)"
+# A real 1.9.19 database got its version row years ago. TestLink orders the
+# versions by upgrade_ts alone, so a row from the same second as the upgrade
+# would make the schema look old.
 db_root testlink119 <<SQL
+UPDATE db_version SET upgrade_ts = '2019-01-01 00:00:00';
 UPDATE users SET auth_method = 'DB', script_key = '${TL_DEVKEY}' WHERE login = 'admin';
 INSERT INTO nodes_hierarchy (id, name, parent_id, node_type_id, node_order) VALUES (9001, 'Migrated Project', NULL, 1, 1);
 INSERT INTO testprojects (id, notes, prefix, options, api_key) VALUES (9001, 'created on 1.9.19', 'MIG',
