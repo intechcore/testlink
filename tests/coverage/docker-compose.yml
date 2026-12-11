@@ -1,0 +1,12 @@
+# Added by tests/coverage.sh: every TestLink container writes its coverage
+# dumps to TESTLINK_COVERAGE_DIR.
+services:
+  testlink:
+    volumes:
+      - ${TESTLINK_COVERAGE_DIR:?}:/coverage
+  testlink-badtls:
+    volumes:
+      - ${TESTLINK_COVERAGE_DIR:?}:/coverage
+  testlink-migrated:
+    volumes:
+      - ${TESTLINK_COVERAGE_DIR:?}:/coverage

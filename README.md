@@ -161,6 +161,7 @@ changes nothing. `testlink-db status` prints the schema version.
 ```sh
 make build              # testlink:dev
 make test               # integration tests
+make coverage           # integration tests with PHP line coverage, build/coverage.xml
 make lint               # ShellCheck, Hadolint, contract coverage
 make scan               # Trivy, CRITICAL and HIGH
 ```
@@ -180,6 +181,9 @@ for each run. It checks:
   attachments, a refused PHP upload, pages without PHP errors, the Excel export, mail;
 - the upgraded 1.9.19 database: an old MD5 password, old data, new builds.
 
+`tests/coverage.sh <image> <dir>` runs the same tests on the image with pcov added. It writes the
+line coverage of the PHP code in `rootfs/` to `<dir>/coverage.xml`. CI sends it to SonarCloud.
+
 `tests/contract.sh` checks that every feature above and every configuration path has a test.
 
 ## Releasing New Versions
@@ -195,8 +199,9 @@ previous release. A table lists TestLink with its upstream commit, PHP, Apache H
 image with its digest. The commits follow in a collapsed block.
 
 Pull requests and pushes to `main` run `ci.yml`: lint (ShellCheck, Hadolint, PHP syntax,
-actionlint, zizmor, `trivy config`), the integration tests on amd64 and arm64, and a Trivy scan of
-the image. Trivy fails on CRITICAL findings and reports HIGH ones to a tracking issue.
+actionlint, zizmor, `trivy config`), the integration tests on amd64 and arm64, the coverage run
+with the SonarCloud analysis, and a Trivy scan of the image. Trivy fails on CRITICAL findings and
+reports HIGH ones to a tracking issue.
 
 ### Verify an image
 

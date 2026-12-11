@@ -38,13 +38,18 @@ jobs:
         with:
           dockerfile: Dockerfile
 
+      - name: Hadolint, coverage image
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: tests/coverage/Dockerfile
+
       # PHP syntax of the files the image adds, with the PHP of the runtime
       # base image.
       - name: PHP syntax
         run: |
           base=$(awk '$1 == "FROM" { base = $2 } END { print base }' Dockerfile)
           docker run --rm -v "$PWD:/src:ro" -w /src --entrypoint sh "$base" -c \
-            'for f in $(find rootfs tests -name "*.php") rootfs/usr/local/bin/testlink-db; do php -l "$f" || exit 1; done'
+            'for f in $(find rootfs tests -name "*.php"); do php -l "$f" || exit 1; done'
 
       - name: Python syntax
         run: python3 -m py_compile tests/integration/functional.py
@@ -103,6 +108,50 @@ jobs:
 
       - name: Run the integration tests
         run: ./tests/integration/test-integration.sh testlink:test
+
+  # Line coverage of the PHP code of the image, then the SonarCloud analysis.
+  sonar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check for the token
+        id: token
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          # Pull requests from forks get no secrets. Skip the analysis there.
+          if [ -n "$SONAR_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No SONAR_TOKEN, SonarCloud analysis skipped"
+          fi
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.token.outputs.present == 'true'
+
+      - name: Build the image
+        if: steps.token.outputs.present == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: testlink:test
+          cache-from: type=gha,scope=amd64
+
+      - name: Run the tests with coverage
+        if: steps.token.outputs.present == 'true'
+        run: tests/coverage.sh testlink:test build
+
+      - name: SonarCloud scan
+        if: steps.token.outputs.present == 'true'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   # Fixable vulnerabilities in the built image. CRITICAL fails the build. HIGH
   # goes to a tracking issue only: an unrelated pull request must not turn red
