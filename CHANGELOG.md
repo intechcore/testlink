@@ -12,7 +12,7 @@ All notable changes to this image are recorded here. The format is loosely based
   Guzzle 7.18 and others. The build fails when `composer audit` finds one.
 - `testlink-db` to install the schema and to upgrade it from 1.9.19.
 - Settings from `/etc/testlink/conf.d/*.php`, database access from `TESTLINK_DB_*`.
-- `X-Forwarded-*` headers count only from `TESTLINK_TRUSTED_PROXIES`.
+- `X-Forwarded-*` headers count only from `TESTLINK_TRUSTED_PROXIES`, by default loopback only.
 - Integration tests with MariaDB, OpenLDAP over LDAPS and Mailpit.
 
 ### Removed

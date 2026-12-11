@@ -163,15 +163,15 @@ echo ""
 echo "--- Image ---"
 # Contract: Apache runs as www-data on port 8080, never as root
 check "Apache runs as www-data" test "$(docker exec "$APP" id -un)" = "www-data"
-check "no process runs as root" bash -c "! docker top '$APP' -o user | tail -n +2 | grep -qw root"
+check "no process runs as root" bash -c "users=\$(docker top '$APP' -o pid,user) && ! tail -n +2 <<< \"\$users\" | grep -qw root"
 check "the image listens on 8080" bash -c "docker image inspect '$IMAGE' -f '{{json .Config.ExposedPorts}}' | grep -q '8080/tcp'"
 # Contract: The code is read-only for the web server
-check "the code is not writable by the web server" bash -c "! docker exec '$APP' touch /var/www/html/probe.php"
+check "the code is not writable by the web server" docker exec "$APP" sh -c '! touch /var/www/html/probe.php 2>/dev/null'
 # Contract: No installer in the web root
-check "no installer in the web root" bash -c "! docker exec '$APP' test -e /var/www/html/install"
+check "no installer in the web root" docker exec "$APP" sh -c '! test -e /var/www/html/install'
 check "PHP 8.5 with mysqli, ldap and gd" docker exec "$APP" php -r \
     'exit(PHP_MAJOR_VERSION . "." . PHP_MINOR_VERSION === "8.5" && extension_loaded("mysqli") && extension_loaded("ldap") && extension_loaded("gd") ? 0 : 1);'
-check "no compiler in the image" bash -c "! docker exec '$APP' sh -c 'command -v gcc || command -v cc || command -v make'"
+check "no compiler in the image" docker exec "$APP" sh -c '! command -v gcc && ! command -v cc && ! command -v make'
 check "healthcheck reports healthy" test "$(docker inspect -f '{{.State.Health.Status}}' "$APP")" = "healthy"
 
 # ------------------------------------------------------------------
@@ -179,7 +179,7 @@ echo ""
 echo "--- Schema tool ---"
 # Contract: `testlink-db` installs the schema and upgrades it from 1.9.19
 check "install created DB 1.9.20" test "$(docker exec "$APP" testlink-db status)" = "DB 1.9.20"
-check "install refuses a non-empty database" bash -c "! docker exec '$APP' testlink-db install"
+check "install refuses a non-empty database" bash -c "docker exec '$APP' testlink-db install 2>&1 | grep -q 'is not empty, use upgrade'"
 check "migration started at DB 1.9.19" test "$MIGRATION_BEFORE" = "DB 1.9.19"
 check "upgrade reports DB 1.9.20" grep -q "upgraded to DB 1.9.20" <<< "$MIGRATION_OUTPUT"
 check "a second upgrade changes nothing" grep -q "already at DB 1.9.20" <<< "$MIGRATION_AGAIN"
@@ -224,7 +224,7 @@ for version in v1 v2; do
     check "REST API $version is not served" test "$(status_of "$BASE_URL/lib/api/rest/$version/whoAmI")" = "403"
 done
 check "CKEditor config stays reachable" test "$(status_of "$BASE_URL/cfg/tl_ckeditor_config.js")" = "200"
-check "no directory listing" bash -c "! curl -s '$BASE_URL/gui/themes/' | grep -qi 'Index of'"
+check "no directory listing" bash -c "body=\$(curl -s -w '%{http_code}' '$BASE_URL/gui/themes/') && [[ \$body =~ (403|404)\$ ]] && ! grep -qi 'Index of' <<< \"\$body\""
 check "TRACE is disabled" test "$(status_of -X TRACE "$BASE_URL/login.php")" = "405"
 HEADERS="$(curl -sI "$BASE_URL/login.php")"
 # Contract: Security headers on every response
@@ -235,7 +235,7 @@ check "no X-Powered-By header" bash -c '! grep -qi "^X-Powered-By" <<< "$1"' _ "
 check "Server header without version" grep -qx $'Server: Apache\r' <<< "$HEADERS"
 check "session cookie is HttpOnly and SameSite" bash -c \
     'grep -i "^Set-Cookie: PHPSESSID" <<< "$1" | grep -i HttpOnly | grep -qi SameSite=Lax' _ "$HEADERS"
-check "no PHP error text in the login page" bash -c "! curl -s '$BASE_URL/login.php' | grep -Eqi 'Warning:|Fatal error|Deprecated:|Notice:'"
+check "no PHP error text in the login page" bash -c "body=\$(curl -sf '$BASE_URL/login.php') && grep -q tl_login <<< \"\$body\" && ! grep -Eqi 'Warning:|Fatal error|Deprecated:|Notice:' <<< \"\$body\""
 
 # Contract: `X-Forwarded-*` headers count only from trusted proxies
 proxy() {
@@ -248,25 +248,31 @@ proxy() {
              $_SERVER["HTTPS"] ?? "-", "|", $_SERVER["REMOTE_ADDR"], "|", $_SERVER["SERVER_PORT"] ?? "-";' "$@"
 }
 check "proxy headers from a trusted proxy apply" test \
-    "$(proxy 'REMOTE_ADDR=10.0.0.5&HTTP_X_FORWARDED_HOST=tl.example.org:443&HTTP_X_FORWARDED_PROTO=https&HTTP_X_FORWARDED_PORT=443&HTTP_X_FORWARDED_FOR=203.0.113.7&SERVER_PORT=8080')" \
+    "$(proxy 'REMOTE_ADDR=10.0.0.5&HTTP_X_FORWARDED_HOST=tl.example.org:443&HTTP_X_FORWARDED_PROTO=https&HTTP_X_FORWARDED_PORT=443&HTTP_X_FORWARDED_FOR=203.0.113.7&SERVER_PORT=8080' '10.0.0.0/8')" \
     = "tl.example.org:443|https|on|203.0.113.7|443"
 check "proxy headers from a client are dropped" test \
     "$(proxy 'REMOTE_ADDR=203.0.113.9&HTTP_X_FORWARDED_HOST=evil.example&HTTP_X_FORWARDED_PROTO=https&HTTP_X_FORWARDED_FOR=10.0.0.1&SERVER_PORT=8080')" \
     = "-|-|-|203.0.113.9|8080"
 check "a forged host from a trusted proxy is dropped" test \
-    "$(proxy 'REMOTE_ADDR=10.0.0.5&HTTP_X_FORWARDED_HOST=evil.example%2F%22%3E%3Cscript%3E&HTTP_X_FORWARDED_PROTO=javascript&SERVER_PORT=8080')" \
+    "$(proxy 'REMOTE_ADDR=10.0.0.5&HTTP_X_FORWARDED_HOST=evil.example%2F%22%3E%3Cscript%3E&HTTP_X_FORWARDED_PROTO=javascript&SERVER_PORT=8080' '10.0.0.0/8')" \
     = "-|-|-|10.0.0.5|8080"
 check "the client is the last untrusted address" test \
-    "$(proxy 'REMOTE_ADDR=10.0.0.5&HTTP_X_FORWARDED_FOR=198.51.100.1, 203.0.113.7, 10.0.0.9&SERVER_PORT=8080')" \
+    "$(proxy 'REMOTE_ADDR=10.0.0.5&HTTP_X_FORWARDED_FOR=198.51.100.1, 203.0.113.7, 10.0.0.9&SERVER_PORT=8080' '10.0.0.0/8')" \
     = "-|-|-|203.0.113.7|8080"
-check "TESTLINK_TRUSTED_PROXIES replaces the default" test \
+check "a proxy outside TESTLINK_TRUSTED_PROXIES is not trusted" test \
     "$(proxy 'REMOTE_ADDR=10.0.0.5&HTTP_X_FORWARDED_PROTO=https&SERVER_PORT=8080' '192.0.2.0/24')" \
     = "-|-|-|10.0.0.5|8080"
+check "by default a private network is not trusted" test \
+    "$(proxy 'REMOTE_ADDR=172.17.0.1&HTTP_X_FORWARDED_HOST=evil.example&SERVER_PORT=8080')" \
+    = "-|-|-|172.17.0.1|8080"
+check "by default loopback is trusted" test \
+    "$(proxy 'REMOTE_ADDR=127.0.0.1&HTTP_X_FORWARDED_HOST=tl.example.org&SERVER_PORT=8080')" \
+    = "tl.example.org|-|-|127.0.0.1|8080"
 check "a malformed CIDR trusts nobody" test \
     "$(proxy 'REMOTE_ADDR=203.0.113.9&HTTP_X_FORWARDED_HOST=evil.example&SERVER_PORT=8080' '10.0.0.0/,10.0.0.0/x,10.0.0.0/33' 2>/dev/null)" \
     = "-|-|-|203.0.113.9|8080"
 check "a bracketed IPv6 forwarded host applies" test \
-    "$(proxy 'REMOTE_ADDR=10.0.0.5&HTTP_X_FORWARDED_HOST=[2001:db8::10]:8443&SERVER_PORT=8080')" \
+    "$(proxy 'REMOTE_ADDR=10.0.0.5&HTTP_X_FORWARDED_HOST=[2001:db8::10]:8443&SERVER_PORT=8080' '10.0.0.0/8')" \
     = "[2001:db8::10]:8443|-|-|10.0.0.5|8080"
 
 # ------------------------------------------------------------------
@@ -288,7 +294,7 @@ fi
 check "attachments land in /var/testlink/upload_area" bash -c \
     "docker exec '$APP' find /var/testlink/upload_area -type f | grep -q ."
 check "no uploaded file in the web root" bash -c \
-    "! docker exec '$APP' find /var/www/html ! -user root | grep -q ."
+    "files=\$(docker exec '$APP' find /var/www/html ! -user root) && [[ -z \$files ]]"
 
 # The project of the functional tests, through the REST API v3.
 check "REST API v3 lists projects with a key" bash -c "curl -s -H 'Apikey: $TL_DEVKEY' '$BASE_URL/lib/api/rest/v3/testprojects' | grep -q '\"notes\":\"integration test\"'"

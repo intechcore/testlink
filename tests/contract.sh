@@ -34,7 +34,7 @@ check() {
 [[ -r $README ]] || { echo "Cannot read $README" >&2; exit 1; }
 
 # The text after "# Contract: " of every contract comment, one per line.
-contracts=$(grep -rhoE -- '# Contract: .*' "$ROOT/tests/integration" | sed 's/^# Contract: //; s/[[:space:]]*$//')
+contracts=$( (grep -rhoE -- '# Contract: .*' "$ROOT/tests/integration" || true) | sed 's/^# Contract: //; s/[[:space:]]*$//')
 
 feature_tested() { grep -qxF -- "$feature" <<< "$contracts"; }
 path_used() { [[ -n $prefix ]] && grep -qF -- "$prefix" "$COMPOSE"; }

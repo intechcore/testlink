@@ -76,6 +76,14 @@ function currentVersion(mysqli $db): string
     return $version ?? 'unknown';
 }
 
+/** Serializes install and upgrade of one database, across containers. */
+function lock(mysqli $db): void
+{
+    if (scalar($db, "SELECT GET_LOCK(CONCAT('testlink-db:', DATABASE()), 600)") !== '1') {
+        fail('another testlink-db run holds the lock of database ' . DB_NAME);
+    }
+}
+
 /** Drops every table and view of the database: undoes a partial install. */
 function dropAllTables(mysqli $db): void
 {
@@ -130,9 +138,7 @@ switch ($argv[1] ?? '') {
         }
         $db = connect();
         // One install at a time: a second run must not drop the tables of the first.
-        if (scalar($db, "SELECT GET_LOCK(CONCAT('testlink-db:', DATABASE()), 600)") !== '1') {
-            fail('another install holds the lock of database ' . DB_NAME);
-        }
+        lock($db);
         if (currentVersion($db) !== 'empty') {
             fail('database ' . DB_NAME . ' is not empty, use upgrade');
         }
@@ -149,7 +155,12 @@ switch ($argv[1] ?? '') {
                 throw new RuntimeException('the default data holds no user admin');
             }
         } catch (\Throwable $e) {
-            dropAllTables($db);
+            try {
+                dropAllTables($db);
+            } catch (\Throwable $cleanup) {
+                fail('install failed: ' . $e->getMessage() . '. Cleanup failed too: ' . $cleanup->getMessage()
+                    . '. Drop all tables of ' . DB_NAME . ' before a retry, the user admin may keep the password admin');
+            }
             fail('install failed, the database is empty again: ' . $e->getMessage());
         }
         echo 'testlink-db: installed ', currentVersion($db), "\n";
@@ -157,6 +168,8 @@ switch ($argv[1] ?? '') {
 
     case 'upgrade':
         $db = connect();
+        // A second container waits, then finds the schema already upgraded.
+        lock($db);
         $version = currentVersion($db);
         if ($version === 'empty') {
             fail('database ' . DB_NAME . ' is empty, use install');

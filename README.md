@@ -51,12 +51,22 @@ volumes:
   mariadb-data:
 ```
 
-Create the schema once. Export `TESTLINK_ADMIN_PASSWORD` first, at least 12 characters: it becomes
-the password of the user `admin`.
+Create the database password file first. Without it, Compose creates a directory in its place:
 
 ```sh
-docker compose run --rm -e TESTLINK_ADMIN_PASSWORD testlink testlink-db install
+mkdir -p secrets && openssl rand -hex 24 > secrets/db && chmod 644 secrets/db
 ```
+
+Create the schema once, then start TestLink. Export `TESTLINK_ADMIN_PASSWORD` first, at least 12
+characters: it becomes the password of the user `admin`.
+
+```sh
+docker compose up -d mariadb
+docker compose run --rm -e TESTLINK_ADMIN_PASSWORD testlink testlink-db install
+docker compose up -d
+```
+
+TestLink is then at `http://localhost:8080`.
 
 ## Features
 
@@ -105,7 +115,7 @@ $g_smtp_host = 'smtp.example.org';
 | `TESTLINK_DB_PASSWORD` | empty | Database password |
 | `TESTLINK_DB_TABLE_PREFIX` | empty | Table prefix, letters, digits and `_` |
 | `TESTLINK_ADMIN_PASSWORD` | none | Password of `admin`, for `testlink-db install` only |
-| `TESTLINK_TRUSTED_PROXIES` | private networks | Comma separated CIDRs whose `X-Forwarded-*` headers count |
+| `TESTLINK_TRUSTED_PROXIES` | loopback | Comma separated CIDRs whose `X-Forwarded-*` headers count |
 | `TESTLINK_DB_WAIT` | `60` | Seconds `testlink-db` waits for the database |
 | `LDAPTLS_CACERT` | system CAs | CA file for LDAPS, if the LDAP certificate is not from a public CA |
 
@@ -116,8 +126,9 @@ Each `TESTLINK_*` secret also reads from a file: `TESTLINK_DB_PASSWORD_FILE`,
 
 TestLink builds its links from `X-Forwarded-Host` and `X-Forwarded-Proto` and keeps them in the
 session. The image accepts these headers, `X-Forwarded-Port` and `X-Forwarded-For` only from
-`TESTLINK_TRUSTED_PROXIES`, by default `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and
-loopback. From any other client it drops them. Set the variable to the address of your proxy.
+`TESTLINK_TRUSTED_PROXIES`, by default loopback only. From any other client it drops them. Set the
+variable to the address of your reverse proxy, for example `10.0.0.10/32`. Do not trust a whole
+private network: it may hold other containers, or a NAT gateway that every client passes.
 
 ### Attachments
 

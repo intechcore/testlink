@@ -5,13 +5,14 @@
  * TestLink builds its base URL from X-Forwarded-Host and X-Forwarded-Proto
  * and keeps it in the session. Any client could otherwise set these headers.
  * This file accepts the X-Forwarded-* headers only from a trusted proxy,
- * TESTLINK_TRUSTED_PROXIES (comma separated CIDRs, default: private networks).
+ * TESTLINK_TRUSTED_PROXIES (comma separated CIDRs, default: loopback only).
  * From a trusted proxy it also takes the client address from X-Forwarded-For.
  */
 
 namespace IntechcoreTestlinkProxy;
 
-const DEFAULT_TRUSTED = '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1/128';
+// Loopback only: a private network may hold other containers or a NAT gateway.
+const DEFAULT_TRUSTED = '127.0.0.0/8,::1/128';
 const FORWARDED = [
     'HTTP_X_FORWARDED_FOR',
     'HTTP_X_FORWARDED_HOST',
