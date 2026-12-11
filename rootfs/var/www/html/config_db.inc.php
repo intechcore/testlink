@@ -19,7 +19,8 @@ function tl_image_env(string $name, string $default = ''): string
         return rtrim($value, "\r\n");
     }
     $value = getenv($name);
-    return $value === false ? $default : $value;
+    // Compose often sets a variable to an empty string: that means the default.
+    return ($value === false || $value === '') ? $default : $value;
 }
 
 $tlImageDbHost = tl_image_env('TESTLINK_DB_HOST', 'mariadb');

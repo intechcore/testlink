@@ -152,6 +152,10 @@ switch ($argv[1] ?? '') {
             echo "testlink-db: already installed {$version} by another run\n";
             break;
         }
+        if ($version === 'unknown') {
+            fail('database ' . DB_NAME . ' holds tables but no TestLink version, maybe from a killed install.'
+                . ' Drop all its tables by hand, then run install again');
+        }
         if ($version !== 'empty') {
             fail('database ' . DB_NAME . ' is not empty, use upgrade');
         }

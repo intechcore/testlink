@@ -80,6 +80,8 @@ function apply(): void
     $proto = strtolower(trim($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''));
     if ($proto === 'https') {
         $_SERVER['HTTPS'] = 'on';
+        // Apache sees plain HTTP from the proxy: mark the session cookie Secure here.
+        ini_set('session.cookie_secure', '1');
         $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
     } elseif ($proto === 'http') {
         $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'http';

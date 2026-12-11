@@ -66,7 +66,7 @@ random_token() {
 
 # HTTP status of a path, without following redirects.
 status_of() {
-    curl -s -o /dev/null -w '%{http_code}' "$@"
+    curl -s --max-time 30 -o /dev/null -w '%{http_code}' "$@"
 }
 
 db_root() {
@@ -179,7 +179,7 @@ echo ""
 echo "--- Schema tool ---"
 # Contract: `testlink-db` installs the schema and upgrades it from 1.9.19
 check "install created DB 1.9.20" test "$(docker exec "$APP" testlink-db status)" = "DB 1.9.20"
-check "install refuses a non-empty database" bash -c "docker exec '$APP' testlink-db install 2>&1 | grep -q 'is not empty, use upgrade'"
+check "install refuses a non-empty database" bash -c "out=\$(docker exec '$APP' testlink-db install 2>&1); [[ \$? -eq 1 ]] && grep -q 'is not empty, use upgrade' <<< \"\$out\""
 check "migration started at DB 1.9.19" test "$MIGRATION_BEFORE" = "DB 1.9.19"
 check "upgrade reports DB 1.9.20" grep -q "upgraded to DB 1.9.20" <<< "$MIGRATION_OUTPUT"
 check "a second upgrade changes nothing" grep -q "already at DB 1.9.20" <<< "$MIGRATION_AGAIN"
@@ -218,6 +218,8 @@ check "two installs at the same time both succeed" test "$rc_a$rc_b" = "00"
 check "one of them reports the other install" grep -q "by another run" "$WORK/install-a.log" "$WORK/install-b.log"
 db_root -e "DROP DATABASE tlscratch; CREATE DATABASE tlscratch; CREATE TABLE tlscratch.other (id INT);"
 check "a database of another application reports unknown" test "$(scratch "$APP" testlink-db status)" = "unknown"
+check "install names the manual cleanup for a database of another application" bash -c \
+    "docker exec -e TESTLINK_DB_NAME=tlscratch '$APP' testlink-db install 2>&1 | grep -q 'Drop all its tables by hand'"
 check "upgrade refuses a database of another application" bash -c \
     "docker exec -e TESTLINK_DB_NAME=tlscratch '$APP' testlink-db upgrade 2>&1 | grep -q 'cannot upgrade from unknown'"
 
@@ -244,6 +246,20 @@ HEADERS="$(curl -sI "$BASE_URL/login.php")"
 for header in "X-Content-Type-Options: nosniff" "X-Frame-Options: SAMEORIGIN" "Referrer-Policy: same-origin"; do
     check "header $header" grep -qi "^$header" <<< "$HEADERS"
 done
+DENIED_HEADERS="$(curl -sI --max-time 30 "$BASE_URL/config_db.inc.php")"
+check "security headers on a denied response" bash -c \
+    'grep -qi "^X-Content-Type-Options: nosniff" <<< "$1" && grep -qi "^X-Frame-Options: SAMEORIGIN" <<< "$1"' _ "$DENIED_HEADERS"
+# From loopback, a trusted proxy by default. The image has no curl, PHP asks.
+# shellcheck disable=SC2016  # PHP code, expanded by PHP
+TLS_COOKIE="$(docker exec "$APP" php -r '
+    $context = stream_context_create(["http" => ["header" => "X-Forwarded-Proto: https", "timeout" => 30]]);
+    file_get_contents("http://127.0.0.1:8080/login.php", false, $context);
+    echo implode("\n", $http_response_header);' | grep -i '^Set-Cookie: PHPSESSID' || true)"
+check "the session cookie is Secure behind a TLS proxy" bash -c '[[ -n $1 ]] && grep -qi "; secure" <<< "$1"' _ "$TLS_COOKIE"
+PLAIN_COOKIE="$(grep -i '^Set-Cookie: PHPSESSID' <<< "$HEADERS" || true)"
+check "the session cookie is not Secure over plain HTTP" bash -c '[[ -n $1 ]] && ! grep -qi "; secure" <<< "$1"' _ "$PLAIN_COOKIE"
+check "an empty TESTLINK_DB_PORT means the default port" test \
+    "$(docker exec -e TESTLINK_DB_PORT= "$APP" php -r 'require "/var/www/html/config_db.inc.php"; echo DB_HOST;')" = "mariadb"
 check "no X-Powered-By header" bash -c '! grep -qi "^X-Powered-By" <<< "$1"' _ "$HEADERS"
 check "Server header without version" grep -qx $'Server: Apache\r' <<< "$HEADERS"
 check "session cookie is HttpOnly and SameSite" bash -c \

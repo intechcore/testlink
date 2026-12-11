@@ -184,8 +184,10 @@ def test_workflow():
         status, _, body = browser.get(page)
         text = body.decode("utf-8", "replace")
         match = PHP_ERROR.search(text)
-        report(f"page {page.split('?')[0]} renders", status == 200 and not match,
-               f"status {status}, {match.group(0) if match else ''}")
+        # A lost session redirects to the login form, which also renders fine.
+        login_form = 'name="tl_login"' in text or "name='tl_login'" in text
+        report(f"page {page.split('?')[0]} renders", status == 200 and not match and not login_form,
+               f"status {status}, {match.group(0) if match else ''}{' login form' if login_form else ''}")
 
     status, headers, body = browser.get(
         f"/lib/results/resultsTC.php?format=3&tplan_id={plan_id}&tproject_id={project_id}")
