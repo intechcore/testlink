@@ -14,7 +14,7 @@ inputs:
     description: Update the tracking issue. Pass true on push events only, pull requests from forks get a read-only token.
     default: 'false'
   token:
-    description: Token with issues write access, used when report is true
+    description: Token with contents read and issues write access, used when report is true
     default: ''
 
 outputs:
