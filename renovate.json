@@ -48,6 +48,21 @@
       "automerge": false
     },
     {
+      "description": "The Dockerfile follows the maintenance branch testlink_1_9_20_fixed by commit. Only new commits of the branch count: a tag such as 1.9.20 would replace the branch.",
+      "matchDatasources": [
+        "git-refs"
+      ],
+      "matchDepNames": [
+        "https://github.com/TestLinkOpenSourceTRMS/testlink-code"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "enabled": false
+    },
+    {
       "description": "TestLink code is written against the current major of each composer package. A new major needs a change in TestLink, never an update by itself: Renovate keeps the major and brings minor and patch updates only.",
       "matchManagers": [
         "composer"
@@ -56,6 +71,30 @@
         "major"
       ],
       "enabled": false
+    },
+    {
+      "description": "TestLink runs on PHP 8.5. A new PHP minor needs a test of TestLink on it: move the base image by hand. Patch updates and digests stay automatic.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "php"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "league/oauth2-client 2.10 needs guzzle 8, a major that TestLink does not take. Remove the limit when guzzle moves to 8.",
+      "matchManagers": [
+        "composer"
+      ],
+      "matchPackageNames": [
+        "league/oauth2-client"
+      ],
+      "allowedVersions": "<2.10.0"
     }
   ],
   "lockFileMaintenance": {
