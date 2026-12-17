@@ -203,8 +203,36 @@ jobs:
           path: build/
           retention-days: 1
 
+  # main can move while the images build. A tag on an older commit would move
+  # latest back, and GitHub refuses it when the workflow files differ. The
+  # newer commit gets its own rebuild or release.
+  still-current:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      value: ${{ steps.current.outputs.value }}
+    steps:
+      - name: Check that the commit is still the head of main
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "value=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=false" >> "$GITHUB_OUTPUT"
+            msg="main moved to ${head:0:7} during the build of ${GITHUB_SHA:0:7}. Nothing is published."
+            echo "::warning::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   publish:
-    needs: [prepare, build]
+    needs: [prepare, build, still-current]
+    if: needs.still-current.outputs.value == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
