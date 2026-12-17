@@ -225,6 +225,8 @@ that changes an input of the image. It releases the next build (`1.9.20-1 → 1.
 Renovate proposes new upstream commits of `testlink_1_9_20_fixed`, minor and patch composer updates
 and lock file maintenance. Upstream commits never merge by themselves: review the upstream diff
 first. Renovate keeps the major of each composer package: TestLink code is written against it.
+It keeps the PHP minor too: move to a new PHP minor by hand, after a test of TestLink on it.
+`league/oauth2-client` stays below 2.10, which needs Guzzle 8.
 
 ## Architecture
 
