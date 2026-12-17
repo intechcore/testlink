@@ -28,8 +28,8 @@ All notable changes to this image are recorded here. The format is loosely based
 - A release only publishes the head of `main`. A queued rebuild of an older commit no longer moves
   `latest` back.
 - A release checks the head of `main` again after the build. When `main` moved during the build,
-  nothing is published. Before, `1.9.20-7` moved `latest` and then failed to create its GitHub
-  release.
+  nothing is published. A release creates its GitHub release before it moves `latest`. Before,
+  `1.9.20-7` moved `latest` and then failed to create its GitHub release.
 - Only the CI run for the head of `main` updates the Trivy tracking issue. A duplicate issue is closed.
 
 ### Removed
