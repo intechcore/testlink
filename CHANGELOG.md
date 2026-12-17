@@ -20,5 +20,10 @@ All notable changes to this image are recorded here. The format is loosely based
 ### Changed
 - `testlink-db` lives in `/usr/local/lib/testlink/testlink-db.php`. `/usr/local/bin/testlink-db` links to it.
 
+### Fixed
+- A release only publishes the head of `main`. A queued rebuild of an older commit no longer moves
+  `latest` back.
+- Only the CI run for the head of `main` updates the Trivy tracking issue. A duplicate issue is closed.
+
 ### Removed
 - The REST API v1 and v2: upstream 1.9.20 removed the library they need. The REST API v3 stays.

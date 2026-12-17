@@ -192,7 +192,8 @@ Releases are automatic, see [Automatic Releases](#automatic-releases). To releas
 **Release** workflow (`workflow_dispatch`). It builds and tests the image on amd64 and arm64, each
 on its own job, and pushes exactly the tested images. It reads the TestLink version from the image
 and pushes `<version>-<n>` to ghcr.io. It signs that image, then moves `<version>` and `latest` to
-it. `<n>` counts the builds for one TestLink version.
+it. `<n>` counts the builds for one TestLink version. A release publishes only the head of `main`.
+A run for an older commit ends without a release, with a warning.
 
 The release notes start with the rebuild reason, then the `CHANGELOG.md` entries added since the
 previous release. A table lists TestLink with its upstream commit, PHP, Apache HTTPD and the base
@@ -201,7 +202,7 @@ image with its digest. The commits follow in a collapsed block.
 Pull requests and pushes to `main` run `ci.yml`: lint (ShellCheck, Hadolint, PHP syntax,
 actionlint, zizmor, `trivy config`), the integration tests on amd64 and arm64, the coverage run
 with the SonarCloud analysis, and a Trivy scan of the image. Trivy fails on CRITICAL findings and
-reports HIGH ones to a tracking issue.
+reports HIGH ones to a tracking issue. Only the run for the head of `main` changes the issue.
 
 ### Verify an image
 
