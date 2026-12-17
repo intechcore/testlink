@@ -10,7 +10,7 @@ ARG TESTLINK_COMMIT=9a9d13ce2ce88464c271068312685fe709618009
 # does not serve. The installer moves out of the web root: testlink-db uses
 # its SQL files.
 # ---------------------------------------------------------------------------
-FROM composer:2.11.3@sha256:7300b1d7254fa3d1db0d6b30f006f7898fc768f28db6720607cb66e59566032f AS source
+FROM composer:2.11.4@sha256:872f2298b722b665f5f3e6d8589d77fdc37f509da946e6835e59d08b86d0f9d6 AS source
 ARG TESTLINK_COMMIT
 ADD --keep-git-dir=false https://github.com/TestLinkOpenSourceTRMS/testlink-code.git#${TESTLINK_COMMIT} /src
 WORKDIR /src
@@ -97,7 +97,7 @@ EXPOSE 8080
 
 # The healthcheck asks Apache on loopback with a static binary, so the image
 # needs no curl: https://github.com/intechcore/container-healthcheck
-COPY --from=ghcr.io/intechcore/container-healthcheck:0.1.5@sha256:11b6d18f7aaf65f3fc34afc6fa7ff7a83570dee6f11e4cc913cc09ed06ebbef4 \
+COPY --from=ghcr.io/intechcore/container-healthcheck:0.1.6@sha256:102b99c45ae846f37aa11f1926c8c2c8591345c214558c82c1c4322dd27ff8f3 \
     /container-healthcheck /usr/local/bin/container-healthcheck
 ENV HEALTHCHECK_PORT=8080 \
     HEALTHCHECK_PATH=/login.php
