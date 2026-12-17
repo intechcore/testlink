@@ -192,7 +192,7 @@ Releases are automatic, see [Automatic Releases](#automatic-releases). To releas
 **Release** workflow (`workflow_dispatch`). It builds and tests the image on amd64 and arm64, each
 on its own job, and pushes exactly the tested images. It reads the TestLink version from the image
 and pushes `<version>-<n>` to ghcr.io. It signs that image, then moves `<version>` and `latest` to
-it. `<n>` counts the builds for one TestLink version. A release starts only from the head of `main`; it checks this before the build.
+it. `<n>` counts the builds for one TestLink version. A release starts only from the head of `main`; it checks this before the build and again before it publishes.
 A run for an older commit ends without a release, with a warning.
 
 The release notes start with the rebuild reason, then the `CHANGELOG.md` entries added since the
