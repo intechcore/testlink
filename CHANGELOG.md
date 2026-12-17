@@ -6,6 +6,10 @@ All notable changes to this image are recorded here. The format is loosely based
 
 ## [Unreleased]
 
+### Security
+- Guzzle 7.19.1: a proxy request header no longer sets the HTTP proxy of CLI requests
+  (GHSA-jxpx-53gf-mvvw).
+
 ### Added
 - TestLink 1.9.20 from the upstream branch `testlink_1_9_20_fixed` on PHP 8.5 and Apache.
 - Composer packages without known advisories: Smarty 4, PHPMailer 7, PhpSpreadsheet 5,
