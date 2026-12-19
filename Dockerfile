@@ -10,7 +10,7 @@ ARG TESTLINK_COMMIT=9a9d13ce2ce88464c271068312685fe709618009
 # does not serve. The installer moves out of the web root: testlink-db uses
 # its SQL files.
 # ---------------------------------------------------------------------------
-FROM composer:2.11.4@sha256:872f2298b722b665f5f3e6d8589d77fdc37f509da946e6835e59d08b86d0f9d6 AS source
+FROM composer:2.11.4@sha256:d301f89c4b4af25be5c735b80cac42e3caaa06c638006b10fa81ab39c4d92646 AS source
 ARG TESTLINK_COMMIT
 ADD --keep-git-dir=false https://github.com/TestLinkOpenSourceTRMS/testlink-code.git#${TESTLINK_COMMIT} /src
 WORKDIR /src
