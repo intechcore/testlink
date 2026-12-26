@@ -3,14 +3,14 @@
 # replaced by composer/composer.lock, which carries no known advisories.
 
 # renovate: datasource=git-refs depName=https://github.com/TestLinkOpenSourceTRMS/testlink-code currentValue=testlink_1_9_20_fixed
-ARG TESTLINK_COMMIT=9a9d13ce2ce88464c271068312685fe709618009
+ARG TESTLINK_COMMIT=88875c089f243d02f2da65b7e7a20f1c2d362cb8
 
 # ---------------------------------------------------------------------------
 # Source: the upstream tree at the pinned commit, without the parts the image
 # does not serve. The installer moves out of the web root: testlink-db uses
 # its SQL files.
 # ---------------------------------------------------------------------------
-FROM composer:2.11.4@sha256:d301f89c4b4af25be5c735b80cac42e3caaa06c638006b10fa81ab39c4d92646 AS source
+FROM composer:2.11.4@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e AS source
 ARG TESTLINK_COMMIT
 ADD --keep-git-dir=false https://github.com/TestLinkOpenSourceTRMS/testlink-code.git#${TESTLINK_COMMIT} /src
 WORKDIR /src
